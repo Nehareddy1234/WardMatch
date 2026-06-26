@@ -196,14 +196,20 @@ class ItemMetaUpdate(BaseModel):
 async def add_wardrobe_item(body: AddItemIn, current=Depends(get_current_user)):
     shrunk = _shrink_b64(body.image_b64, max_side=900)
 
-    # Background removal via Nano Banana
+    # Background removal via Nano Banana — also straighten/flatten wrinkled garments
     cutout_b64 = await _gemini_image_edit(
         prompt=(
             "Isolate the single clothing item or accessory in this photo. "
             "Remove the background completely and replace it with a clean, "
-            "uniform soft cream background (#F4F1EA). Keep the garment centered, "
-            "well-lit, sharp, and editorial — like a high-end fashion catalog cutout. "
-            "Do not crop the item. Return only the edited image."
+            "uniform soft cream background (#F4F1EA). "
+            "If the garment is wrinkled, folded, crumpled, hanging unevenly, on a hanger, "
+            "or laid out poorly, render it as if it were freshly steamed and laid perfectly flat "
+            "from a top-down view — smooth fabric, symmetrical silhouette, sleeves/legs "
+            "naturally extended, no creases or wrinkles. Show the item in its most flattering, "
+            "catalog-ready arrangement. Keep the EXACT same color, pattern, fabric, hardware, "
+            "and design — do not change the garment itself. "
+            "Center it with even margins. High-end fashion catalog cutout, editorial photography, "
+            "soft even lighting, sharp focus. Return only the edited image."
         ),
         ref_b64s=[shrunk],
     )

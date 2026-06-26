@@ -1,0 +1,209 @@
+{
+  "app_name": "AltaAI",
+  "personality": "3 Editorial Mobile",
+  "personality_one_liner": "A sophisticated, magazine-like styling experience where editorial photography and ample whitespace elevate the digital wardrobe.",
+  "color": {
+    "surface": "#FDFBF7",
+    "onSurface": "#1A1A1A",
+    "surfaceSecondary": "#F4F1EA",
+    "onSurfaceSecondary": "#2A2A2A",
+    "surfaceTertiary": "#EBE5D9",
+    "onSurfaceTertiary": "#3D3D3D",
+    "surfaceInverse": "#1C1B1A",
+    "onSurfaceInverse": "#FDFBF7",
+    "brand": "#A65D47",
+    "brandPrimary": "#A65D47",
+    "onBrandPrimary": "#FDFBF7",
+    "brandSecondary": "#1A1A1A",
+    "onBrandSecondary": "#FDFBF7",
+    "brandTertiary": "#E2D7C1",
+    "onBrandTertiary": "#1A1A1A",
+    "success": "#4A6B53",
+    "onSuccess": "#FDFBF7",
+    "warning": "#C2934D",
+    "onWarning": "#1C1B1A",
+    "error": "#964545",
+    "onError": "#FDFBF7",
+    "info": "#607480",
+    "onInfo": "#FDFBF7",
+    "border": "#EBE5D9",
+    "borderStrong": "#D1C7B3",
+    "divider": "#F4F1EA"
+  },
+  "typography": {
+    "displayFontFamily": "Cormorant Garamond",
+    "textFontFamily": "Satoshi",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Magazine-like rhythm. Generous vertical breathing room. Avoid dense card-heavy layouts; let typography and whitespace carry the hierarchy.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 0,
+    "md": 0,
+    "lg": 4,
+    "pill": 999
+  },
+  "shadow_tier": "0",
+  "navigation": "bottom_tabs",
+  "icon_set": "Feather",
+  "glassmorphism": {
+    "enabled": false,
+    "do's": [
+      "Use solid surfaceSecondary or border hairlines for elevation since Editorial forbids heavy effects."
+    ],
+    "dont's": [
+      "No blur on tab bars or headers; rely on solid contrasting surfaces or pure opacity fades."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "solid surfaceSecondary",
+      "android": "solid surfaceSecondary",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Onboarding",
+      "purpose": "Introduce the AI styling concept with editorial fullscreen visuals.",
+      "states": {
+        "loading": "Centered minimalist spinner.",
+        "empty": "N/A",
+        "error": "N/A"
+      },
+      "layout": "Full-bleed imagery with a dark gradient scrim at the bottom (20% to 80% surfaceInverse). Display text (Cormorant Garamond) overlaying the image, secondary text below. CTA sticky at bottom. Swipeable pages."
+    },
+    {
+      "name": "Home",
+      "purpose": "A daily styling dashboard featuring weather, daily outfit, and quick stylist access.",
+      "states": {
+        "loading": "Skeletons for weather strip and hero outfit card.",
+        "empty": "Placeholder text: 'Let’s build your first look.' + CTA to Generate Outfit.",
+        "error": "Message: 'Unable to load today's look.' + Retry button."
+      },
+      "layout": "Header with localized weather/date context. Large portrait hero card (Editorial style, no corner radius or very slight lg:4) displaying the 'Daily Outfit Suggestion'. Below hero, a sleek horizontal entry point for 'Stylist Chat' with an avatar or spark icon."
+    },
+    {
+      "name": "Wardrobe",
+      "purpose": "Digital closet manager displaying items cleanly separated from backgrounds.",
+      "states": {
+        "loading": "Grid of surfaceSecondary square blocks.",
+        "empty": "Icon + 'Your wardrobe is empty.' + 'Add Item' primary button.",
+        "error": "Message: 'Failed to load wardrobe.' + Retry button."
+      },
+      "layout": "Top sticky horizontal scroll for category filter chips (Tops, Bottoms, etc.). Main content is a 2-column or 3-column grid of items. Each item sits on a pure surfaceSecondary background, creating a high-end catalogue (Ssense/Net-a-porter) feel. Sticky FAB at bottom right to add new items via camera/gallery."
+    },
+    {
+      "name": "Item Detail",
+      "purpose": "View and edit metadata for a specific wardrobe item.",
+      "states": {
+        "loading": "Spinner over the image placeholder.",
+        "empty": "N/A",
+        "error": "N/A"
+      },
+      "layout": "Large hero square of the cutout item on surfaceSecondary. Below, minimalist form fields (text with thin bottom divider) for Category, Color, Tags. 'Save' CTA sticky at bottom."
+    },
+    {
+      "name": "Outfits",
+      "purpose": "Gallery of AI-generated outfit flat lays and saved looks.",
+      "states": {
+        "loading": "Skeleton grids.",
+        "empty": "Illustration/Icon + 'No outfits generated yet.' + CTA.",
+        "error": "Retry state."
+      },
+      "layout": "Pinterest-style masonry or large single-column feed of outfit collages. Each card shows the flat-lay composite image. A 'Generate New Outfit' sticky button floats at the bottom middle."
+    },
+    {
+      "name": "Outfit Detail",
+      "purpose": "Examine a generated look and see the AI 'Try On' rendering.",
+      "states": {
+        "loading": "Spinner.",
+        "empty": "N/A",
+        "error": "N/A"
+      },
+      "layout": "Two-tab or segmented control approach: 'Flat Lay' vs 'Try On Model'. Below the image, list the individual wardrobe items making up the look in a horizontal scroll or tight vertical list. 'Shop Similar' section below."
+    },
+    {
+      "name": "Stylist Chat",
+      "purpose": "Multi-turn AI chat for personalized fashion advice.",
+      "states": {
+        "loading": "Typing indicator (three dots).",
+        "empty": "'Ask me what to wear to your upcoming event.'",
+        "error": "Red error text inline within chat flow."
+      },
+      "layout": "Standard chat interface but highly refined. User bubbles in surfaceSecondary (cream), AI bubbles with transparent bg and thin borderStrong. Sticky input bar with an image attachment icon."
+    },
+    {
+      "name": "Color Analysis",
+      "purpose": "Upload a selfie to generate a personalized color palette.",
+      "states": {
+        "loading": "Analyzing animation overlay.",
+        "empty": "Upload prompt screen with editorial portrait example.",
+        "error": "Retry prompt."
+      },
+      "layout": "Hero image uploader. Once analyzed, displays the selfie alongside horizontal color swatches (Your Colors vs. Avoid Colors) using elegant typography and generous padding."
+    },
+    {
+      "name": "Shop",
+      "purpose": "Curated product cards to buy similar items.",
+      "states": {
+        "loading": "Product skeleton loaders.",
+        "empty": "No recommendations found.",
+        "error": "Retry fetch."
+      },
+      "layout": "Editorial store layout. 2-column grid. Product images with stark white/cream backgrounds. Brand name in Cormorant Garamond, price in Satoshi. Minimal UI chrome."
+    },
+    {
+      "name": "Profile",
+      "purpose": "User settings and wardrobe statistics.",
+      "states": {
+        "loading": "Spinner.",
+        "empty": "N/A",
+        "error": "N/A"
+      },
+      "layout": "Clean list of settings rows. Top section shows 'Wardrobe Value' or 'Total Items' metrics in oversized display serif font."
+    }
+  ],
+  "images": {
+    "onboarding_hero_1": {
+      "url": "https://images.unsplash.com/photo-1776273920142-f30bceff0cf3?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1ODh8MHwxfHNlYXJjaHwyfHxoaWdoJTIwZW5kJTIwZmFzaGlvbiUyMGVkaXRvcmlhbCUyMG1vZGVsJTIwbWluaW1hbGlzdCUyMHdoaXRlJTIwYmFja2dyb3VuZHxlbnwwfHx8fDE3ODI0NjIxMzh8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "Woman in white coat editorial"
+    },
+    "outfit_flatlay_1": {
+      "url": "https://images.unsplash.com/photo-1621198059871-0d5f9b449233?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NzF8MHwxfHNlYXJjaHwxfHxmYXNoaW9uJTIwY2xvdGhpbmclMjBmbGF0JTIwbGF5JTIwb3V0Zml0JTIwd2hpdGUlMjBiYWNrZ3JvdW5kfGVufDB8fHx8MTc4MjQ2MjEzOHww&ixlib=rb-4.1.0&q=85",
+      "alt": "White knit sweater flat lay"
+    },
+    "wardrobe_item_top": {
+      "url": "https://images.unsplash.com/photo-1612889002991-fbfaf775d231?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2OTV8MHwxfHNlYXJjaHwxfHxpc29sYXRlZCUyMGZhc2hpb24lMjBqYWNrZXQlMjBuZXV0cmFsJTIwYmFja2dyb3VuZCUyMGN1dG91dHxlbnwwfHx8fDE3ODI0NjIxMzh8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "Isolated white button up shirt"
+    }
+  },
+  "instructions_to_main_agent": [
+    "Follow the Editorial Mobile personality strictly. Avoid standard tech-UI radiuses (use 0 or 4px max) to achieve a sharp, high-end magazine feel.",
+    "Do NOT use glassmorphism or blur effects for this app. Rely on solid surfaceSecondary and thin border hairlines for hierarchy.",
+    "Typography hierarchy is crucial: Use Cormorant Garamond for main display headings (Hero titles, tab names, large numbers) and Satoshi (max weight 500) for all body, labels, and secondary text.",
+    "Wardrobe cutout items must sit cleanly on the surfaceSecondary (#F4F1EA) background. Don't frame them inside nested white cards if the screen background is already surfaceSecondary.",
+    "Ensure touch targets are always at least 44x44pt.",
+    "Never use generic emojis in the UI. For empty states, use elegant Feather icons or the fetched images.",
+    "For the Stylist Chat, differentiate user bubbles and AI bubbles using background color (surfaceSecondary for User, transparent with border for AI) rather than heavy drop shadows."
+  ]
+}

@@ -10,6 +10,7 @@ export type WardrobeItem = {
   category: string;
   color: string;
   tags: string[];
+  needs_bottom?: boolean;
   created_at: string;
 };
 export type Outfit = {
@@ -66,7 +67,7 @@ export const api = {
     call<WardrobeItem[]>(`/wardrobe/items${category && category !== 'all' ? `?category=${category}` : ''}`),
   addWardrobe: (image_b64: string) =>
     call<WardrobeItem>('/wardrobe/items', { method: 'POST', body: { image_b64 } }),
-  updateWardrobe: (id: string, patch: Partial<Pick<WardrobeItem, 'category' | 'color' | 'tags'>>) =>
+  updateWardrobe: (id: string, patch: Partial<Pick<WardrobeItem, 'category' | 'color' | 'tags' | 'needs_bottom'>>) =>
     call<WardrobeItem>(`/wardrobe/items/${id}`, { method: 'PATCH', body: patch }),
   deleteWardrobe: (id: string) => call<{ ok: boolean }>(`/wardrobe/items/${id}`, { method: 'DELETE' }),
   getItem: (id: string) => call<WardrobeItem>(`/wardrobe/items/${id}`),

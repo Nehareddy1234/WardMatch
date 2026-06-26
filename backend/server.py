@@ -190,6 +190,7 @@ class ItemMetaUpdate(BaseModel):
     category: Optional[str] = None
     color: Optional[str] = None
     tags: Optional[List[str]] = None
+    needs_bottom: Optional[bool] = None
 
 
 @api.post("/wardrobe/items")
@@ -215,28 +216,39 @@ async def add_wardrobe_item(body: AddItemIn, current=Depends(get_current_user)):
     )
     cutout = cutout_b64 or shrunk
 
-    # Classify category + color via Claude vision (only if not provided)
+    # Classify category + color + needs_bottom via Claude vision
     category = body.category
     color = body.color
     tags = body.tags or []
-    if not category or not color:
-        ai_meta = await _stylist_llm(
-            prompt=(
-                "Analyze this clothing item. Reply in this exact format on three lines: "
-                "category: <one of tops, bottoms, dresses, outerwear, shoes, accessories>\n"
-                "color: <one or two word dominant color, e.g. 'navy blue' or 'cream'>\n"
-                "tags: <3 short comma-separated style tags, e.g. 'casual, cotton, minimalist'>"
-            ),
-            ref_b64s=[shrunk],
-        )
-        for line in ai_meta.splitlines():
-            line = line.strip().lower()
-            if line.startswith("category:") and not category:
-                category = line.split(":", 1)[1].strip()
-            elif line.startswith("color:") and not color:
-                color = line.split(":", 1)[1].strip()
-            elif line.startswith("tags:") and not tags:
-                tags = [t.strip() for t in line.split(":", 1)[1].split(",") if t.strip()]
+    needs_bottom = False  # only meaningful when category == "dresses"
+    ai_meta = await _stylist_llm(
+        prompt=(
+            "Analyze this clothing item. Reply in this exact format, four lines, no extra text:\n"
+            "category: <one of tops, bottoms, dresses, outerwear, shoes, accessories>\n"
+            "color: <one or two word dominant color, e.g. 'navy blue' or 'cream'>\n"
+            "tags: <3 short comma-separated style tags, e.g. 'casual, cotton, minimalist'>\n"
+            "needs_bottom: <yes or no>\n"
+            "Rules for needs_bottom:\n"
+            "- Answer 'yes' ONLY if this is a top-style garment that REQUIRES a separate bottom to be worn — "
+            "this includes Indian kurtis/kurtas (long tunics), long shirts, tunic tops, blouses, crop tops, "
+            "any top, sweater, t-shirt, hoodie, jacket, outerwear, or any item that does not cover the legs.\n"
+            "- Answer 'no' if this is a complete one-piece garment that is worn WITHOUT a separate bottom — "
+            "this includes western dresses, frocks, gowns, maxi dresses, midi dresses, mini dresses, "
+            "jumpsuits, rompers, sarees, lehengas, anarkalis, abayas, full-length kaftans, robes.\n"
+            "- For bottoms, shoes, accessories: answer 'no'."
+        ),
+        ref_b64s=[shrunk],
+    )
+    for line in ai_meta.splitlines():
+        line = line.strip().lower()
+        if line.startswith("category:") and not category:
+            category = line.split(":", 1)[1].strip()
+        elif line.startswith("color:") and not color:
+            color = line.split(":", 1)[1].strip()
+        elif line.startswith("tags:") and not tags:
+            tags = [t.strip() for t in line.split(":", 1)[1].split(",") if t.strip()]
+        elif line.startswith("needs_bottom:"):
+            needs_bottom = line.split(":", 1)[1].strip().startswith("y")
 
     item = {
         "id": str(uuid.uuid4()),
@@ -245,6 +257,7 @@ async def add_wardrobe_item(body: AddItemIn, current=Depends(get_current_user)):
         "category": (category or "tops").lower(),
         "color": (color or "neutral").lower(),
         "tags": tags[:5],
+        "needs_bottom": bool(needs_bottom),
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.wardrobe.insert_one(dict(item))
@@ -299,19 +312,36 @@ class TryOnIn(BaseModel):
 
 
 def _pick_items(items: List[dict]) -> List[dict]:
-    """Heuristic: pick one of (top|dress), one bottoms (if no dress), one shoes, maybe outerwear/accessories."""
+    """Heuristic: pick one of (top|dress|kurti+bottoms), one shoes, maybe outerwear/accessories.
+
+    Smart handling of dresses:
+    - If picked dress has needs_bottom=True (e.g. kurti, long tunic, long shirt) -> ALSO add bottoms.
+    - Otherwise (frock, gown, maxi/midi/mini dress, jumpsuit) -> no bottoms.
+    """
     by_cat: Dict[str, List[dict]] = {}
     for it in items:
         by_cat.setdefault(it["category"], []).append(it)
     chosen: List[dict] = []
     import random
-    if "dresses" in by_cat and (random.random() < 0.4 or "tops" not in by_cat):
-        chosen.append(random.choice(by_cat["dresses"]))
+
+    use_dress = "dresses" in by_cat and (random.random() < 0.4 or "tops" not in by_cat)
+    if use_dress:
+        dress = random.choice(by_cat["dresses"])
+        chosen.append(dress)
+        # If the dress needs a bottom (kurti / long tunic / long shirt), pair it
+        if dress.get("needs_bottom") and "bottoms" in by_cat:
+            chosen.append(random.choice(by_cat["bottoms"]))
     else:
         if "tops" in by_cat:
-            chosen.append(random.choice(by_cat["tops"]))
-        if "bottoms" in by_cat:
+            top = random.choice(by_cat["tops"])
+            chosen.append(top)
+            # If the "top" is actually flagged needs_bottom=False (very rare e.g. romper miscategorized),
+            # still try to add bottoms for tops by default
+            if "bottoms" in by_cat:
+                chosen.append(random.choice(by_cat["bottoms"]))
+        elif "bottoms" in by_cat:
             chosen.append(random.choice(by_cat["bottoms"]))
+
     if "shoes" in by_cat:
         chosen.append(random.choice(by_cat["shoes"]))
     if "outerwear" in by_cat and random.random() < 0.6:

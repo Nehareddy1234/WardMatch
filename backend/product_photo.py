@@ -1,0 +1,402 @@
+"""Local garment matting, conservative alignment and marketplace compositing.
+
+Run: python product_photo.py INPUT OUTPUT [--jpeg] [--shadow]
+Perspective rectification requires four coplanar reference corners: a garment
+silhouette alone does not identify the camera's perspective or hidden fabric.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import io
+import logging
+import math
+import os
+import shutil
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal, Mapping, Protocol
+
+import cv2
+import numpy as np
+from PIL import Image, ImageCms, ImageFilter, ImageOps, UnidentifiedImageError
+
+LOG = logging.getLogger(__name__)
+MODELS = ("isnet-general-use", "birefnet-general", "birefnet-general-lite")
+WORKING_MAX_SIDE = 2048
+MATTING_MAX_SIDE = 1024
+EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp"}
+_MODEL_LOCK = threading.Lock()
+
+
+class WrinkleEditor(Protocol):
+    """Opt-in plugin. Must return same-size RGBA; its alpha is never trusted.
+
+    Plugins may alter colors/patterns and may use a remote service. The caller
+    explicitly installs/configures one; the default pipeline never loads one.
+    """
+
+    def edit(self, garment: Image.Image) -> Image.Image: ...
+
+
+@dataclass(frozen=True)
+class CleanupOptions:
+    model: str = "isnet-general-use"
+    size: int = 1600
+    padding: float = 0.08
+    feather_px: float = 1.5
+    shadow: bool = False
+    jpeg: bool = False
+    max_tilt: float = 35.0
+    review_dir: Path | None = None
+    # White means keep/remove respectively, in EXIF-oriented input coordinates.
+    mask_path: Path | None = None
+    exclude_mask_path: Path | None = None
+    # TL, TR, BR, BL on a flat reference plane, never the garment contour.
+    perspective_corners: tuple[tuple[float, float], ...] | None = None
+    perspective_aspect: float | None = None
+    smooth_wrinkles: bool = False
+    wrinkle_editor: WrinkleEditor | None = field(default=None, repr=False)
+
+    def validate(self) -> None:
+        if self.model not in MODELS:
+            raise ValueError(f"Use one of {MODELS}; cloud models are not supported.")
+        if self.size < 64 or not 0.02 <= self.padding < 0.4:
+            raise ValueError("size must be >=64 and padding between 0.02 and 0.4")
+        if not 1 <= self.feather_px <= 2 or not 0 <= self.max_tilt <= 45:
+            raise ValueError("feather_px must be 1–2; max_tilt must be 0–45")
+        if self.smooth_wrinkles and self.wrinkle_editor is None:
+            raise ValueError("--smooth-wrinkles requires an explicitly configured editor")
+        if self.perspective_aspect is not None and self.perspective_aspect <= 0:
+            raise ValueError("perspective_aspect must be positive")
+
+
+@dataclass(frozen=True)
+class CleanupResult:
+    status: Literal["ok", "needs_review", "skipped"]
+    output_path: Path | None
+    mask_area: float = 0.0
+    rotation_degrees: float = 0.0
+    warnings: tuple[str, ...] = ()
+
+
+def _session(model: str) -> Any:
+    os.environ.setdefault("U2NET_HOME", str(Path(__file__).parent / ".models"))
+    os.environ.setdefault("OMP_NUM_THREADS", "2")
+    import onnxruntime as ort
+    from rembg.sessions import sessions_class
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    options.inter_op_num_threads = 1
+    # Do not retain peak activation buffers across photos or model switches.
+    options.enable_cpu_mem_arena = False
+    options.enable_mem_pattern = False
+    session_type = next(cls for cls in sessions_class if cls.name() == model)
+    return session_type(model, options, providers=["CPUExecutionProvider"])
+
+
+def _segment(image: Image.Image, model: str) -> Image.Image:
+    from rembg import remove
+    # Closed-form matting allocates sparse matrices proportional to pixel count.
+    # A 30 MP phone image previously requested a single 5.58 GiB allocation.
+    working = image.copy()
+    working.thumbnail((MATTING_MAX_SIDE, MATTING_MAX_SIDE), Image.Resampling.LANCZOS)
+    with _MODEL_LOCK:
+        session = _session(model)
+        try:
+            cutout = remove(
+                working, session=session, alpha_matting=True,
+                alpha_matting_foreground_threshold=240,
+                alpha_matting_background_threshold=10,
+                alpha_matting_erode_size=3,
+            )
+        except (MemoryError, np.linalg.LinAlgError):
+            LOG.warning("Matting refinement unavailable; using the model's soft alpha")
+            cutout = remove(working, session=session, alpha_matting=False)
+    return cutout.convert("RGBA").resize(image.size, Image.Resampling.LANCZOS)
+
+
+def _read_srgb(path: Path) -> Image.Image:
+    with Image.open(path) as source:
+        source.load()
+        image = ImageOps.exif_transpose(source)
+        profile = image.info.get("icc_profile")
+        if profile:
+            image = ImageCms.profileToProfile(
+                image, ImageCms.ImageCmsProfile(io.BytesIO(profile)),
+                ImageCms.createProfile("sRGB"), outputMode="RGB",
+            )
+        else:
+            image = image.convert("RGB")  # Untagged input is assumed sRGB.
+        return image.copy()
+
+
+def _read_mask(path: Path, size: tuple[int, int]) -> np.ndarray:
+    with Image.open(path) as source:
+        mask = np.array(ImageOps.exif_transpose(source).convert("L"))
+    if (mask.shape[1], mask.shape[0]) != size:
+        raise ValueError("Mask dimensions must match the EXIF-oriented input image")
+    return mask
+
+
+def _largest(mask: np.ndarray) -> np.ndarray:
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    if count < 2:
+        return np.zeros_like(mask, dtype=np.uint8)
+    return (labels == (1 + np.argmax(stats[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
+
+
+def _clean_alpha(alpha: np.ndarray) -> np.ndarray:
+    """Small kernels remove fine detached/thin clutter without trimming hems."""
+    binary = _largest(alpha >= 128)
+    # Scale mildly with source resolution; never use a large garment-eroding kernel.
+    radius = max(1, min(3, round(min(alpha.shape) / 1000)))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
+    opened = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
+    closed = _largest(cv2.morphologyEx(opened, cv2.MORPH_CLOSE, kernel))
+    # Retain matting at surviving boundaries, rather than binarizing every edge.
+    support = cv2.dilate(closed, np.ones((3, 3), np.uint8))
+    result = alpha * support
+    interior = cv2.erode(closed, kernel).astype(bool)
+    # Do not turn fully transparent holes into opaque pixels with undefined RGB.
+    result[interior & (alpha > 127)] = 255
+    return result.astype(np.uint8)
+
+
+def _axis_x(mask: np.ndarray) -> float:
+    """Median row midpoint estimates the vertical symmetry axis, not sleeve mass."""
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        raise ValueError("Empty garment mask")
+    centers = []
+    for y in range(int(np.quantile(ys, 0.2)), int(np.quantile(ys, 0.85)) + 1):
+        row = np.flatnonzero(mask[y])
+        if row.size:
+            centers.append((row[0] + row[-1]) / 2)
+    return float(np.median(centers)) if centers else float(np.median(xs))
+
+
+def _rotation_matrix(shape: tuple[int, int], angle: float) -> tuple[np.ndarray, tuple[int, int]]:
+    h, w = shape
+    matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+    c, s = abs(matrix[0, 0]), abs(matrix[0, 1])
+    nw, nh = math.ceil(w * c + h * s) + 4, math.ceil(h * c + w * s) + 4
+    matrix[:, 2] += [nw / 2 - w / 2, nh / 2 - h / 2]
+    return matrix, (nw, nh)
+
+
+def _estimate_rotation(alpha: np.ndarray, limit: float) -> float:
+    mask = (alpha > 128).astype(np.uint8)
+    scale = min(1.0, 300 / max(mask.shape))
+    mask = cv2.resize(mask, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+    ys, xs = np.nonzero(mask)
+    points = np.column_stack((xs, ys)).astype(np.float32)
+    _, vectors = cv2.PCACompute(points, mean=None)
+    rect = cv2.boxPoints(cv2.minAreaRect(points))
+    directions = [*vectors, rect[1] - rect[0], rect[2] - rect[1]]
+    candidates = set(float(x) for x in np.arange(-limit, limit + 0.01, 2.0)) | {0.0}
+    for v in directions:
+        angle = (math.degrees(math.atan2(float(v[1]), float(v[0]))) - 90 + 90) % 180 - 90
+        if abs(angle) <= limit:
+            candidates.add(angle)
+
+    def score(angle: float) -> float:
+        matrix, size = _rotation_matrix(mask.shape, angle)
+        rotated = cv2.warpAffine(mask, matrix, size, flags=cv2.INTER_NEAREST)
+        axis = _axis_x(rotated)
+        reflected = cv2.warpAffine(rotated, np.float32([[-1, 0, 2 * axis], [0, 1, 0]]), size, flags=cv2.INTER_NEAREST)
+        union = np.count_nonzero(rotated | reflected)
+        return np.count_nonzero(rotated & reflected) / max(1, union) - abs(angle) * 0.0005
+
+    best = max(candidates, key=score)
+    refined = [a for a in np.arange(best - 2, best + 2.01, 0.25) if abs(a) <= limit]
+    return float(max(refined + [best], key=score))
+
+
+def _warp(rgba: np.ndarray, matrix: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """Premultiplied interpolation prevents dark/colored fringes during transforms."""
+    a = rgba[..., 3:4].astype(np.float32) / 255
+    premultiplied = np.concatenate((rgba[..., :3].astype(np.float32) * a, a), axis=2)
+    warped = cv2.warpPerspective(premultiplied, matrix, size, flags=cv2.INTER_LINEAR)
+    rgb = np.divide(warped[..., :3], warped[..., 3:4], out=np.zeros_like(warped[..., :3]), where=warped[..., 3:4] > 1e-6)
+    return np.clip(np.concatenate((rgb, warped[..., 3:4] * 255), axis=2), 0, 255).astype(np.uint8)
+
+
+def _perspective(rgba: np.ndarray, options: CleanupOptions) -> np.ndarray:
+    corners = np.asarray(options.perspective_corners, dtype=np.float32)
+    if corners.shape != (4, 2) or not np.isfinite(corners).all() or not cv2.isContourConvex(corners) or cv2.contourArea(corners, oriented=True) <= 0:
+        raise ValueError("Provide four convex, ordered reference corners: TL TR BR BL")
+    width = max(np.linalg.norm(corners[1] - corners[0]), np.linalg.norm(corners[2] - corners[3]))
+    height = max(np.linalg.norm(corners[3] - corners[0]), np.linalg.norm(corners[2] - corners[1]))
+    if width < 10 or height < 10 or abs(cv2.contourArea(corners)) < 100:
+        raise ValueError("Perspective reference is too small")
+    if options.perspective_aspect:
+        width = height * options.perspective_aspect
+    destination = np.float32([[0, 0], [width, 0], [width, height], [0, height]])
+    matrix = cv2.getPerspectiveTransform(corners, destination)
+    # Preserve ALL garment pixels, including sleeves outside the reference rectangle.
+    ys, xs = np.nonzero(rgba[..., 3] > 0)
+    bounds = np.float32([[[xs.min(), ys.min()], [xs.max(), ys.min()], [xs.max(), ys.max()], [xs.min(), ys.max()]]])
+    denominators = bounds[0] @ matrix[2, :2] + matrix[2, 2]
+    if denominators.min() <= 0 <= denominators.max():
+        raise ValueError("Perspective horizon crosses the garment")
+    projected = cv2.perspectiveTransform(bounds, matrix)[0]
+    low = np.floor(projected.min(axis=0)) - 3
+    high = np.ceil(projected.max(axis=0)) + 3
+    size = tuple(int(v) for v in high - low)
+    if min(size) < 1 or max(size) > max(rgba.shape[:2]) * 4 or size[0] * size[1] > 40_000_000:
+        raise ValueError("Perspective correction is excessive; review the reference corners")
+    matrix = np.array([[1, 0, -low[0]], [0, 1, -low[1]], [0, 0, 1]]) @ matrix
+    return _warp(rgba, matrix, size)
+
+
+def _compose(rgba: np.ndarray, options: CleanupOptions) -> Image.Image:
+    mask = rgba[..., 3] > 2
+    ys, xs = np.nonzero(mask)
+    axis = _axis_x(mask)
+    half_width = max(axis - xs.min(), xs.max() - axis) + 1
+    height = ys.max() - ys.min() + 1
+    # Padding is a minimum on every side; a non-square garment has more on one axis.
+    available = options.size * (1 - 2 * options.padding) - 2 * math.ceil(options.feather_px * 3)
+    scale = min(available / (2 * half_width), available / height)
+    matrix = np.array([[scale, 0, options.size / 2 - axis * scale],
+                       [0, scale, options.size / 2 - (ys.min() + ys.max()) * scale / 2],
+                       [0, 0, 1]], dtype=np.float64)
+    placed = _warp(rgba, matrix, (options.size, options.size))
+    original_alpha = placed[..., 3].copy()
+    alpha = np.asarray(Image.fromarray(original_alpha).filter(ImageFilter.GaussianBlur(options.feather_px))).copy()
+    # Feather inward only: no expansion into undefined background colors/halos.
+    alpha = np.minimum(alpha, original_alpha)
+    placed[..., 3] = alpha
+    background = Image.new("RGBA", (options.size, options.size), "white")
+    if options.shadow:
+        shadow_alpha = Image.fromarray(alpha).filter(ImageFilter.GaussianBlur(10))
+        shadow_alpha = shadow_alpha.point(lambda x: round(x * 0.10))
+        shadow = Image.new("RGBA", background.size, (0, 0, 0, 0))
+        shadow.putalpha(shadow_alpha)
+        background.alpha_composite(shadow, (0, 7))
+    background.alpha_composite(Image.fromarray(placed))
+    return background.convert("RGB")
+
+
+def clean_product_photo(
+    input_path: str | Path,
+    output_path: str | Path,
+    options: CleanupOptions | Mapping[str, Any] | None = None,
+) -> CleanupResult:
+    """Write an sRGB product photo; low-area masks copy the original to needs_review.
+
+    An explicit keep/exclusion mask can resolve hangers connected to the garment.
+    No automatic silhouette warp can safely infer an unseen front-facing view.
+    """
+    opts = options if isinstance(options, CleanupOptions) else CleanupOptions(**(options or {}))
+    opts.validate()
+    source, target = Path(input_path), Path(output_path)
+    if source.resolve() == target.resolve():
+        raise ValueError("Output must not overwrite the source photo")
+    try:
+        image = _read_srgb(source)
+    except (OSError, UnidentifiedImageError, ValueError, ImageCms.PyCMSError) as exc:
+        LOG.warning("Skipping unreadable image %s: %s", source, exc)
+        return CleanupResult("skipped", None, warnings=(str(exc),))
+
+    if opts.mask_path:
+        rgba = np.array(image.convert("RGBA"))
+        rgba[..., 3] = _read_mask(Path(opts.mask_path), image.size)
+    else:
+        # Also bound downstream float32 warps, not just neural inference/matting.
+        # Explicit coordinate-based CLI corrections retain their original canvas.
+        if not opts.exclude_mask_path and opts.perspective_corners is None:
+            image.thumbnail((WORKING_MAX_SIDE, WORKING_MAX_SIDE), Image.Resampling.LANCZOS)
+        rgba = np.array(_segment(image, opts.model))
+        # Preserve original garment colors in opaque interiors; matting decontaminates edges.
+        opaque = rgba[..., 3] >= 254
+        rgba[opaque, :3] = np.asarray(image)[opaque]
+    if opts.exclude_mask_path:
+        rgba[..., 3][_read_mask(Path(opts.exclude_mask_path), image.size) > 127] = 0
+    rgba[..., 3] = _clean_alpha(rgba[..., 3])
+    area = float(np.count_nonzero(rgba[..., 3] > 127) / rgba.shape[0] / rgba.shape[1])
+    if area < 0.05:
+        review = Path(opts.review_dir) if opts.review_dir else target.parent / "needs_review"
+        review.mkdir(parents=True, exist_ok=True)
+        copy = review / source.name
+        if copy.exists() and copy.resolve() != source.resolve():
+            import uuid
+            copy = review / f"{source.stem}-{uuid.uuid4().hex[:8]}{source.suffix}"
+        if copy.resolve() != source.resolve():
+            shutil.copy2(source, copy)
+        LOG.warning("Low mask area %.2f%%: %s -> %s", area * 100, source, copy)
+        return CleanupResult("needs_review", copy, area, warnings=("Garment mask covers less than 5% of the image",))
+
+    if opts.perspective_corners is not None:
+        rgba = _perspective(rgba, opts)
+    angle = _estimate_rotation(rgba[..., 3], opts.max_tilt)
+    matrix, size = _rotation_matrix(rgba.shape[:2], angle)
+    rgba = _warp(rgba, np.vstack((matrix, [0, 0, 1])), size)
+    if opts.smooth_wrinkles:
+        assert opts.wrinkle_editor is not None
+        edited = opts.wrinkle_editor.edit(Image.fromarray(rgba).copy())
+        if not isinstance(edited, Image.Image) or edited.size != (rgba.shape[1], rgba.shape[0]):
+            raise ValueError("Wrinkle editor must return an image with the original dimensions")
+        rgba[..., :3] = np.asarray(edited.convert("RGB"))
+    result = _compose(rgba, opts)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    result.save(target, format="JPEG" if opts.jpeg else "PNG", quality=95, subsampling=0, icc_profile=profile)
+    return CleanupResult("ok", target, area, angle)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path, help="Image or batch folder")
+    parser.add_argument("output", type=Path, help="Output image or batch folder")
+    parser.add_argument("--model", choices=MODELS, default=MODELS[0])
+    parser.add_argument("--jpeg", action="store_true", help="JPEG quality 95 instead of PNG")
+    parser.add_argument("--shadow", action="store_true")
+    parser.add_argument("--smooth-wrinkles", action="store_true")
+    parser.add_argument("--wrinkle-plugin", help="Explicit module:factory implementing WrinkleEditor")
+    parser.add_argument("--mask", type=Path, help="Reviewed keep mask (single image only)")
+    parser.add_argument("--exclude-mask", type=Path, help="White marks hooks/hangers to exclude (single image)")
+    parser.add_argument("--perspective-corners", type=float, nargs=8, metavar="XY", help="TL TR BR BL reference-plane coordinates (single image)")
+    parser.add_argument("--perspective-aspect", type=float, help="Known reference plane width/height")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if not args.input.exists():
+        parser.error("Input path does not exist")
+    if args.input.is_dir() and (args.mask or args.exclude_mask or args.perspective_corners):
+        parser.error("Per-image masks/corners cannot be applied to an entire folder")
+    editor = None
+    if args.smooth_wrinkles:
+        if not args.wrinkle_plugin:
+            parser.error("--smooth-wrinkles needs --wrinkle-plugin module:factory")
+        module, factory = args.wrinkle_plugin.split(":", 1)
+        editor = getattr(importlib.import_module(module), factory)()
+    corners = tuple(zip(args.perspective_corners[::2], args.perspective_corners[1::2])) if args.perspective_corners else None
+    opts = CleanupOptions(model=args.model, jpeg=args.jpeg, shadow=args.shadow,
+                          mask_path=args.mask, exclude_mask_path=args.exclude_mask,
+                          perspective_corners=corners, perspective_aspect=args.perspective_aspect,
+                          smooth_wrinkles=args.smooth_wrinkles, wrinkle_editor=editor)
+    folder = args.input.is_dir()
+    if folder and args.input.resolve() == args.output.resolve():
+        parser.error("Batch output must be a separate folder")
+    files = sorted(args.input.rglob("*")) if folder else [args.input]
+    failed = False
+    for source in files:
+        if not source.is_file() or (folder and source.suffix.lower() not in EXTENSIONS):
+            continue
+        if folder and args.output.resolve() in source.resolve().parents:
+            continue
+        # Retain the original extension in batch stems to avoid a.jpg/a.png collisions.
+        target = args.output / source.relative_to(args.input).parent / (source.name + (".jpg" if args.jpeg else ".png")) if folder else args.output
+        try:
+            result = clean_product_photo(source, target, opts)
+            LOG.info("%s: %s -> %s", result.status, source, result.output_path)
+        except Exception:
+            failed = True
+            LOG.exception("Cleanup failed for %s; continuing batch", source)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

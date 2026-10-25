@@ -1,31 +1,21 @@
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
-import { LogBox, View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useIconFonts } from '@/src/hooks/use-icon-fonts';
-import { AuthProvider, useAuth } from '@/src/auth';
+import { SettingsProvider, useSettings } from '@/src/settings';
+import { ToastHost } from '@/src/toast';
 import { C } from '@/src/theme';
 
-LogBox.ignoreAllLogs(true);
+
 SplashScreen.preventAutoHideAsync();
 
 function RootGate() {
-  const { user, loading } = useAuth();
-  const router = useRouter();
-  const segments = useSegments();
+  const { loading } = useSettings();
 
-  useEffect(() => {
-    if (loading) return;
-    const inAuth = segments[0] === '(auth)';
-    const inApp = segments[0] === '(tabs)';
-    if (!user && !inAuth) router.replace('/(auth)/welcome');
-    else if (user && (!inApp && segments[0] !== 'item' && segments[0] !== 'outfit' && segments[0] !== 'color' && segments[0] !== 'shop' && segments[0] !== 'add-item' && segments[0] !== 'generate-outfit')) {
-      router.replace('/(tabs)/home');
-    }
-  }, [user, loading, segments]);
 
   if (loading) {
     return (
@@ -34,7 +24,7 @@ function RootGate() {
       </View>
     );
   }
-  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.surface } }} />;
+  return <View style={{ flex: 1, width: '100%', maxWidth: Platform.OS === 'web' ? 720 : undefined, alignSelf: 'center' }}><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.surface } }} /></View>;
 }
 
 export default function RootLayout() {
@@ -49,9 +39,10 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <AuthProvider>
+        <SettingsProvider>
           <RootGate />
-        </AuthProvider>
+          <ToastHost />
+        </SettingsProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

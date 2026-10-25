@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { api, WardrobeItem } from '@/src/api';
+import { showToast, errorMessage } from '@/src/toast';
 import { C, SP, F, CATEGORIES } from '@/src/theme';
 
 export default function Wardrobe() {
@@ -14,7 +15,7 @@ export default function Wardrobe() {
 
   const load = useCallback(async (c: string) => {
     setLoading(true);
-    try { setItems(await api.listWardrobe(c)); } catch {}
+    try { setItems(await api.listWardrobe(c)); } catch (e) { showToast(errorMessage(e)); }
     setLoading(false);
   }, []);
 
@@ -68,7 +69,7 @@ export default function Wardrobe() {
               onPress={() => router.push(`/item/${item.id}`)}
             >
               <View style={s.cardImgWrap}>
-                <Image source={{ uri: `data:image/png;base64,${item.image_b64}` }} style={s.cardImg} resizeMode="contain" />
+                <Image source={{ uri: item.image_path }} style={s.cardImg} resizeMode="contain" />
               </View>
               <Text style={s.cardCat}>{item.category}</Text>
               <Text style={s.cardColor}>{item.color}</Text>

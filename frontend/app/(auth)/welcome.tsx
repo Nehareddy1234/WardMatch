@@ -17,18 +17,15 @@ export default function Welcome() {
           style={{ flex: 1, justifyContent: 'flex-end' }}
         >
           <SafeAreaView edges={['bottom']} style={{ paddingHorizontal: SP.xl, paddingBottom: SP.xl }}>
-            <Text style={s.brand}>ALTAAI</Text>
-            <Text style={s.title}>Your personal{'\n'}AI stylist.</Text>
-            <Text style={s.sub}>Curate your wardrobe. Generate outfits. Discover your colors. All in one editorial space.</Text>
+            <Text style={s.brand}>WARDMATCH</Text>
+            <Text style={s.title}>Your personal{'\n'}wardrobe.</Text>
+            <Text style={s.sub}>Organize your pieces and build outfits on your device. No account or API key required. AI features are optional.</Text>
             <Pressable
               testID="welcome-signup-btn"
               style={s.primary}
-              onPress={() => router.push('/(auth)/signup')}
+              onPress={() => router.replace('/(tabs)/home')}
             >
-              <Text style={s.primaryText}>Begin</Text>
-            </Pressable>
-            <Pressable testID="welcome-login-btn" onPress={() => router.push('/(auth)/login')}>
-              <Text style={s.secondary}>I already have an account</Text>
+              <Text style={s.primaryText}>Get Started</Text>
             </Pressable>
           </SafeAreaView>
         </LinearGradient>
@@ -43,5 +40,4 @@ const s = StyleSheet.create({
   sub: { color: C.onSurfaceInverse, opacity: 0.85, fontSize: 14, lineHeight: 20, marginBottom: SP.xl },
   primary: { backgroundColor: C.surface, paddingVertical: 16, alignItems: 'center', marginBottom: SP.md },
   primaryText: { color: C.onSurface, fontSize: 14, letterSpacing: 2, fontWeight: '600' },
-  secondary: { color: C.onSurfaceInverse, textAlign: 'center', fontSize: 13, opacity: 0.85, paddingVertical: SP.md },
 });

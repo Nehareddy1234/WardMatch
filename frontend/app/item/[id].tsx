@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { api, WardrobeItem } from '@/src/api';
+import { showToast, errorMessage } from '@/src/toast';
 import { C, SP, F, CATEGORIES } from '@/src/theme';
 
 export default function Item() {
@@ -18,9 +19,10 @@ export default function Item() {
 
   useEffect(() => {
     api.getItem(id).then(i => {
+      if (!i) { router.back(); return; }
       setIt(i); setCategory(i.category); setColor(i.color); setTags((i.tags || []).join(', '));
       setNeedsBottom(!!i.needs_bottom);
-    });
+    }).catch(e => showToast(errorMessage(e)));
   }, [id]);
 
   const save = async () => {
@@ -32,14 +34,15 @@ export default function Item() {
         tags: tags.split(',').map(t => t.trim()).filter(Boolean),
         needs_bottom: needsBottom,
       });
+      showToast('Item updated', 'success');
       router.back();
-    } catch {}
+    } catch (e) { showToast(errorMessage(e)); }
     setBusy(false);
   };
 
   const del = async () => {
     setBusy(true);
-    try { await api.deleteWardrobe(id); router.back(); } catch {}
+    try { await api.deleteWardrobe(id); router.back(); } catch (e) { showToast(errorMessage(e)); }
     setBusy(false);
   };
 
@@ -53,7 +56,7 @@ export default function Item() {
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
         <View style={s.imgWrap}>
-          <Image source={{ uri: `data:image/png;base64,${it.image_b64}` }} style={s.img} resizeMode="contain" />
+          <Image source={{ uri: it.image_path }} style={s.img} resizeMode="contain" />
         </View>
         <View style={s.form}>
           <Text style={s.label}>CATEGORY</Text>

@@ -1,18 +1,21 @@
 import { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, FlatList, Pressable, Image, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, Image, ActivityIndicator, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { OutfitCollage } from '@/src/OutfitCollage';
 import { api, Outfit } from '@/src/api';
+import { showToast, errorMessage } from '@/src/toast';
 import { C, SP, F } from '@/src/theme';
 
 export default function Outfits() {
   const router = useRouter();
   const [outfits, setOutfits] = useState<Outfit[]>([]);
   const [busy, setBusy] = useState(false);
+  const [occasion, setOccasion] = useState('casual everyday');
 
   const load = useCallback(async () => {
-    try { setOutfits(await api.listOutfits()); } catch {}
+    try { setOutfits(await api.listOutfits()); } catch (e) { showToast(errorMessage(e)); }
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -20,10 +23,10 @@ export default function Outfits() {
   const generate = async () => {
     setBusy(true);
     try {
-      const o = await api.generateOutfit('today');
+      const o = await api.generateOutfit(occasion.trim() || 'casual everyday');
       router.push(`/outfit/${o.id}`);
       load();
-    } catch (e) {}
+    } catch (e) { showToast(errorMessage(e)); }
     setBusy(false);
   };
 
@@ -34,11 +37,12 @@ export default function Outfits() {
         <Text style={s.count}>{outfits.length} looks</Text>
       </View>
 
+      <TextInput accessibilityLabel="Outfit occasion" value={occasion} onChangeText={setOccasion} placeholder="Occasion: office, casual, sport..." style={{ marginHorizontal: SP.xl, padding: SP.md, borderWidth: 1, borderColor: C.borderStrong, color: C.onSurface, marginBottom: SP.md }} />
       {outfits.length === 0 ? (
         <View style={s.center}>
           <Feather name="layers" size={32} color={C.muted} />
           <Text style={s.emptyT}>No outfits yet.</Text>
-          <Text style={s.emptyS}>Generate your first AI-styled look.</Text>
+          <Text style={s.emptyS}>Create an outfit locally from your wardrobe. No API required.</Text>
         </View>
       ) : (
         <FlatList
@@ -48,10 +52,16 @@ export default function Outfits() {
           renderItem={({ item }) => (
             <Pressable testID={`outfit-${item.id}`} style={s.card} onPress={() => router.push(`/outfit/${item.id}`)}>
               <View style={s.cardImg}>
-                {item.flatlay_b64 ? (
-                  <Image source={{ uri: `data:image/png;base64,${item.flatlay_b64}` }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                {item.flatlay_path ? (
+                  <Image source={{ uri: item.flatlay_path }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
                 ) : (
-                  <View style={s.cardImgPh}><Feather name="image" size={28} color={C.muted} /></View>
+                  <OutfitCollage items={item.items} />
+                )}
+                {item.trend && (
+                  <View style={s.trendBadge}>
+                    <Feather name="trending-up" size={11} color={C.onSurfaceInverse} />
+                    <Text style={s.trendBadgeText}>ON-TREND</Text>
+                  </View>
                 )}
               </View>
               <View style={s.cardMeta}>
@@ -84,8 +94,10 @@ const s = StyleSheet.create({
   emptyT: { fontFamily: F.display, fontSize: 22, color: C.onSurface, marginTop: SP.md },
   emptyS: { color: C.muted, marginTop: SP.sm, textAlign: 'center' },
   card: { backgroundColor: C.surfaceSecondary },
-  cardImg: { aspectRatio: 4 / 5, overflow: 'hidden' },
+  cardImg: { aspectRatio: 4 / 5, maxHeight: 480, overflow: 'hidden' },
   cardImgPh: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.surfaceTertiary },
+  trendBadge: { position: 'absolute', top: SP.md, left: SP.md, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(28,27,26,0.82)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  trendBadgeText: { color: C.onSurfaceInverse, fontSize: 9, letterSpacing: 1.5, fontWeight: '600' },
   cardMeta: { padding: SP.lg },
   cardOccasion: { fontSize: 10, letterSpacing: 2, color: C.muted, marginBottom: SP.sm },
   cardRationale: { fontFamily: F.display, fontSize: 16, color: C.onSurface, lineHeight: 22 },

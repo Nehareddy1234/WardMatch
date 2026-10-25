@@ -8,8 +8,10 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { AssertNoExtras, StorageBase, StorageItemValue } from "./storage-base";
 
+const secrets = new Map<string, StorageItemValue>();
+
 export class Storage extends StorageBase {
-  // General KV — backed by AsyncStorage (its built-in web shim uses IndexedDB).
+  // General KV — backed by AsyncStorage (its web shim uses localStorage).
   async getItem<Fallback extends StorageItemValue>(
     key: string,
     fallback: Fallback,
@@ -46,24 +48,20 @@ export class Storage extends StorageBase {
     }
   }
 
-  // Browsers have no Keychain — secure* helpers fall through to AsyncStorage.
-  async secureGet<Fallback extends StorageItemValue>(
-    key: string,
-    fallback: Fallback,
-  ): Promise<Fallback | null> {
-    return this.getItem(key, fallback);
+  // Secrets live only in this module. Purge credentials left by older builds.
+  async secureGet<Fallback extends StorageItemValue>(key: string, fallback: Fallback): Promise<Fallback | null> {
+    await AsyncStorage.removeItem(key);
+    return (secrets.get(key) ?? fallback) as Fallback | null;
   }
-
-  async secureSet<Value extends StorageItemValue>(
-    key: string,
-    value: Value,
-  ): Promise<boolean> {
-    return this.setItem(key, value);
+  async secureSet<Value extends StorageItemValue>(key: string, value: Value): Promise<boolean> {
+    try { await AsyncStorage.removeItem(key); secrets.set(key, value); return true; }
+    catch { return false; }
   }
-
   async secureRemove(key: string): Promise<boolean> {
-    return this.removeItem(key);
+    secrets.delete(key);
+    try { await AsyncStorage.removeItem(key); return true; } catch { return false; }
   }
+
 }
 
 export const storage = new Storage();

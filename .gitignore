@@ -86,3 +86,12 @@ android-sdk/
 credentials.json
 *.key
 .credentials
+
+# WardMatch runtime cache
+backend/trends_cache.json
+
+# Local product-photo review copies and model cache
+backend/needs_review/
+backend/.models/
+backend/.photo-venv/
+backend/local-service*.log

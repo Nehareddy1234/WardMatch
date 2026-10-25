@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { api } from '@/src/api';
+import { showToast, errorMessage } from '@/src/toast';
 import { C, SP, F, CATEGORIES } from '@/src/theme';
 
 type P = { id: string; brand: string; name: string; price: number; category: string; image_url: string };
@@ -16,7 +17,10 @@ export default function Shop() {
 
   useEffect(() => {
     setLoading(true);
-    api.shop(cat).then(setProducts).finally(() => setLoading(false));
+    api.shop(cat)
+      .then(setProducts)
+      .catch(e => { setProducts([]); showToast(errorMessage(e)); })
+      .finally(() => setLoading(false));
   }, [cat]);
 
   return (
@@ -26,8 +30,9 @@ export default function Shop() {
         <Text style={s.headerTxt}>THE EDIT</Text>
         <View style={{ width: 22 }} />
       </View>
-      <Text style={s.title}>Curated for you</Text>
+      <Text style={s.title}>Demo catalog</Text>
 
+      <Text style={{ color: C.muted, paddingHorizontal: SP.xl }}>Sample products and illustrative prices, not personalized recommendations or a live shop. Requires the demo backend.</Text>
       <View style={s.chipsRow}>
         <FlatList
           horizontal

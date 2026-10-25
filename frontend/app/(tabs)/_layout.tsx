@@ -33,6 +33,10 @@ export default function TabsLayout() {
         options={{ title: 'Outfits', tabBarIcon: ({ color, size }) => <Feather name="layers" size={size - 2} color={color} /> }}
       />
       <Tabs.Screen
+        name="trends"
+        options={{ title: 'Trends', tabBarIcon: ({ color, size }) => <Feather name="trending-up" size={size - 2} color={color} /> }}
+      />
+      <Tabs.Screen
         name="stylist"
         options={{ title: 'Stylist', tabBarIcon: ({ color, size }) => <Feather name="message-circle" size={size - 2} color={color} /> }}
       />

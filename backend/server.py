@@ -1,131 +1,78 @@
 import os
 import io
-import uuid
+import re
+import json
+import html
 import base64
-import logging
 import asyncio
+import logging
+import random
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple, Literal
 
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+import httpx
+from fastapi import FastAPI, APIRouter, HTTPException
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel, Field, EmailStr
-import jwt
-from passlib.context import CryptContext
+from pydantic import BaseModel
 from PIL import Image
-
-from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
-
-MONGO_URL = os.environ["MONGO_URL"]
-DB_NAME = os.environ["DB_NAME"]
-EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
-JWT_SECRET = os.environ["JWT_SECRET"]
-JWT_ALGO = os.environ.get("JWT_ALGO", "HS256")
-
-client = AsyncIOMotorClient(MONGO_URL)
-db = client[DB_NAME]
-
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-security = HTTPBearer()
 
 app = FastAPI()
 api = APIRouter(prefix="/api")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-log = logging.getLogger("altaai")
+log = logging.getLogger("wardmatch")
 
-# ===================== AUTH =====================
+EMERGENT_PROXY_URL = os.environ.get("EMERGENT_PROXY_URL", "https://integrations.emergentagent.com/llm")
 
-class RegisterIn(BaseModel):
-    email: EmailStr
-    password: str
-    name: str
+MODEL_MAP = {
+    "claude": ("anthropic", "claude-sonnet-4-6"),
+    "gpt": ("openai", "gpt-5.2"),
+    "gemini": ("gemini", "gemini-3.1-pro-preview"),
+}
+IMAGE_MODEL = "gemini-3.1-flash-image-preview"
 
-class LoginIn(BaseModel):
-    email: EmailStr
-    password: str
+STYLIST_SYSTEM = (
+    "You are AltaAI, a world-class AI fashion stylist. You give specific, actionable, "
+    "warm but expert advice. Reference colors, silhouettes, fabrics, occasions. "
+    "Keep responses concise (under 150 words) and conversational."
+)
 
-class UserOut(BaseModel):
-    id: str
-    email: str
-    name: str
-    created_at: str
+TREND_FEEDS = [
+    ("Vogue", "https://www.vogue.com/feed/rss"),
+    ("Harper's Bazaar", "https://www.harpersbazaar.com/rss/all.xml"),
+    ("Elle", "https://www.elle.com/rss/all.xml"),
+    ("Glamour", "https://www.glamour.com/feed/rss"),
+]
 
-class TokenOut(BaseModel):
-    access_token: str
-    user: UserOut
+FASHION_KEYWORDS = (
+    "fashion", "trend", "outfit", "style", "styling", "runway", "collection",
+    "dress", "wear", "wearing", "designer", "denim", "tailoring", "silhouette",
+    "spring", "summer", "fall", "winter", "couture", "street style", "sneaker",
+    "handbag", "jewelry", "aesthetic", "capsule", "wardrobe", "skirt", "blazer",
+)
+
+TREND_TTL_HOURS = 24
+TRENDS_CACHE_PATH = Path(os.environ.get("TRENDS_CACHE_FILE", str(ROOT_DIR / "trends_cache.json")))
+
+_rembg_session = None
 
 
-def create_token(user_id: str) -> str:
-    payload = {
-        "sub": user_id,
-        "iat": datetime.now(timezone.utc),
-        "exp": datetime.now(timezone.utc) + timedelta(days=30),
-    }
-    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
-
-
-async def get_current_user(creds: HTTPAuthorizationCredentials = Depends(security)) -> dict:
+def _detect_mime(b64: str) -> str:
     try:
-        payload = jwt.decode(creds.credentials, JWT_SECRET, algorithms=[JWT_ALGO])
-        user_id = payload.get("sub")
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Invalid token")
-    user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
+        im = Image.open(io.BytesIO(base64.b64decode(b64)))
+        fmt = (im.format or "JPEG").upper()
+        return {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp", "GIF": "image/gif"}.get(fmt, "image/jpeg")
+    except Exception:
+        return "image/jpeg"
 
-
-@api.post("/auth/register", response_model=TokenOut)
-async def register(body: RegisterIn):
-    existing = await db.users.find_one({"email": body.email.lower()})
-    if existing:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    user_id = str(uuid.uuid4())
-    doc = {
-        "id": user_id,
-        "email": body.email.lower(),
-        "name": body.name,
-        "password_hash": pwd_context.hash(body.password),
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    await db.users.insert_one(doc)
-    token = create_token(user_id)
-    return TokenOut(
-        access_token=token,
-        user=UserOut(id=user_id, email=doc["email"], name=doc["name"], created_at=doc["created_at"]),
-    )
-
-
-@api.post("/auth/login", response_model=TokenOut)
-async def login(body: LoginIn):
-    user = await db.users.find_one({"email": body.email.lower()})
-    if not user or not pwd_context.verify(body.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-    token = create_token(user["id"])
-    return TokenOut(
-        access_token=token,
-        user=UserOut(id=user["id"], email=user["email"], name=user["name"], created_at=user["created_at"]),
-    )
-
-
-@api.get("/auth/me", response_model=UserOut)
-async def me(current=Depends(get_current_user)):
-    return UserOut(**current)
-
-
-# ===================== HELPERS =====================
 
 def _shrink_b64(b64: str, max_side: int = 1024) -> str:
-    """Shrink incoming base64 image so we don't blow up Gemini payload."""
     try:
         raw = base64.b64decode(b64)
         im = Image.open(io.BytesIO(raw)).convert("RGB")
@@ -137,108 +84,275 @@ def _shrink_b64(b64: str, max_side: int = 1024) -> str:
         im.save(buf, format="JPEG", quality=85)
         return base64.b64encode(buf.getvalue()).decode("utf-8")
     except Exception as e:
-        log.warning(f"shrink_b64 failed: {e}")
+        log.warning("shrink_b64 failed: %s", type(e).__name__)
         return b64
 
 
-async def _gemini_image_edit(prompt: str, ref_b64s: List[str]) -> Optional[str]:
-    """Edit/generate image with Nano Banana. Returns base64 PNG or None."""
+def _local_remove_bg(b64: str, max_side: int = 900) -> str:
+    global _rembg_session
     try:
-        chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=str(uuid.uuid4()), system_message="You are an expert fashion image editor.")
-        chat.with_model("gemini", "gemini-3.1-flash-image-preview").with_params(modalities=["image", "text"])
-        files = [ImageContent(image_base64=b) for b in ref_b64s]
-        msg = UserMessage(text=prompt, file_contents=files) if files else UserMessage(text=prompt)
-        _text, images = await chat.send_message_multimodal_response(msg)
-        if images:
-            return images[0]["data"]
+        from rembg import remove
+        from rembg import new_session as rembg_new_session
+        if _rembg_session is None:
+            _rembg_session = rembg_new_session("u2net")
+        raw = base64.b64decode(b64)
+        im = Image.open(io.BytesIO(raw)).convert("RGBA")
+        w, h = im.size
+        if max(w, h) > max_side:
+            scale = max_side / max(w, h)
+            im = im.resize((int(w * scale), int(h * scale)))
+        out = remove(im, session=_rembg_session).convert("RGBA")
+        bg = Image.new("RGB", out.size, (244, 241, 234))
+        bg.paste(out, (0, 0), out)
+        buf = io.BytesIO()
+        bg.save(buf, format="JPEG", quality=90)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
     except Exception as e:
-        log.error(f"Gemini image edit failed: {e}")
+        log.warning("local_remove_bg failed: %s", type(e).__name__)
+        return b64
+
+
+async def _emergent_chat(api_key: str, provider: str, model: str, system: str,
+                         text: str, ref_b64s: List[str], response_format: Optional[dict] = None) -> Dict[str, Any]:
+    messages: List[Dict[str, Any]] = [{"role": "system", "content": system}]
+    user_content: List[Dict[str, Any]] = [{"type": "text", "text": text}]
+    for b in ref_b64s:
+        mime = _detect_mime(b)
+        user_content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b}"}})
+    messages.append({"role": "user", "content": user_content})
+    body: Dict[str, Any] = {"model": model, "messages": messages, "max_tokens": 1024}
+    if response_format:
+        body["response_format"] = response_format
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    try:
+        async with httpx.AsyncClient(timeout=180) as client:
+            r = await client.post(f"{EMERGENT_PROXY_URL}/v1/chat/completions",
+                                  headers=headers, json=body)
+        if r.status_code in (401, 403):
+            raise HTTPException(401, "Invalid Emergent API key or authorization failed.")
+        if r.status_code != 200:
+            detail = r.text[:500]
+            try:
+                detail = (r.json().get("error", {}) or {}).get("message") or detail
+            except Exception:
+                pass
+            raise HTTPException(502, f"Emergent proxy error {r.status_code}: {detail}")
+        data = r.json()
+        content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+        return {"text": content.strip(), "raw": data}
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.error("emergent_chat failed (%s): %s", provider, type(e).__name__)
+        raise HTTPException(502, f"LLM request failed: {type(e).__name__}")
+
+
+async def _emergent_image_edit(api_key: str, prompt: str, ref_b64s: List[str]) -> Optional[str]:
+    messages: List[Dict[str, Any]] = [{"role": "system", "content": "You are an expert fashion image editor."}]
+    user_content: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+    for b in ref_b64s:
+        mime = _detect_mime(b)
+        user_content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b}"}})
+    messages.append({"role": "user", "content": user_content})
+    body: Dict[str, Any] = {
+        "model": IMAGE_MODEL,
+        "messages": messages,
+        "max_tokens": 1024,
+    }
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    try:
+        async with httpx.AsyncClient(timeout=240) as client:
+            r = await client.post(f"{EMERGENT_PROXY_URL}/v1/chat/completions",
+                                  headers=headers, json=body)
+        if r.status_code in (401, 403):
+            raise HTTPException(401, "AI authorization failed. Update your key in Settings.")
+        if r.status_code != 200:
+            detail = r.text[:300]
+            try:
+                detail = (r.json().get("error", {}) or {}).get("message") or detail
+            except Exception:
+                pass
+            log.warning("emergent image edit status %s: %s", r.status_code, detail)
+            return None
+        data = r.json()
+        choices = data.get("choices") or []
+        if choices:
+            msg = choices[0].get("message", {})
+            parts = msg.get("parts") or []
+            for p in parts:
+                blob = p.get("inlineData") or p.get("inline_data") or {}
+                if blob.get("data"):
+                    return blob["data"]
+            content = msg.get("content", "")
+            if content and not content.startswith("{"):
+                return None
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.warning("emergent image edit failed: %s", type(e).__name__)
     return None
 
 
-async def _stylist_llm(prompt: str, ref_b64s: List[str], model_provider: str = "anthropic", model_name: str = "claude-sonnet-4-6", system: str = "You are a world-class AI fashion stylist.") -> str:
+async def _llm_text(api_key: str, prompt: str, ref_b64s: List[str],
+                     model_provider: str, model_name: str, system: str) -> str:
     try:
-        chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=str(uuid.uuid4()), system_message=system)
-        chat.with_model(model_provider, model_name)
-        files = [ImageContent(image_base64=b) for b in ref_b64s]
-        msg = UserMessage(text=prompt, file_contents=files) if files else UserMessage(text=prompt)
-        resp = await chat.send_message(msg)
-        return resp if isinstance(resp, str) else str(resp)
+        result = await _emergent_chat(api_key, model_provider, model_name, system, prompt, ref_b64s)
+        return result["text"]
+    except HTTPException:
+        raise
     except Exception as e:
-        log.error(f"stylist_llm failed: {e}")
+        log.error("llm_text failed: %s", type(e).__name__)
         return "I'm having trouble responding right now. Please try again in a moment."
 
 
-# ===================== WARDROBE =====================
-
-class WardrobeItem(BaseModel):
-    id: str
-    user_id: str
-    image_b64: str  # cutout
-    category: str
-    color: str
-    tags: List[str] = []
-    created_at: str
-
-class AddItemIn(BaseModel):
-    image_b64: str  # raw photo (base64)
-    category: Optional[str] = None  # if known
+class ProcessItemIn(BaseModel):
+    image_b64: str
+    api_key: str
+    category: Optional[str] = None
     color: Optional[str] = None
     tags: Optional[List[str]] = []
 
-class ItemMetaUpdate(BaseModel):
-    category: Optional[str] = None
-    color: Optional[str] = None
-    tags: Optional[List[str]] = None
-    needs_bottom: Optional[bool] = None
+class GenerateOutfitIn(BaseModel):
+    occasion: Optional[str] = "casual everyday"
+    style_note: Optional[str] = None
+    items: List[Dict[str, Any]]
+    api_key: str
+    trend_aware: bool = False
+
+class TrendsIn(BaseModel):
+    api_key: Optional[str] = None
+    refresh: bool = False
+
+class TryOnIn(BaseModel):
+    items: List[Dict[str, Any]]
+    selfie_b64: Optional[str] = None
+    api_key: str
+
+class ChatIn(BaseModel):
+    message: str
+    image_b64: Optional[str] = None
+    model: Optional[str] = "claude"
+    history: List[Dict[str, str]] = []
+    api_key: str
+
+class ColorAnalysisIn(BaseModel):
+    selfie_b64: str
+    api_key: str
+
+class TestKeyIn(BaseModel):
+    api_key: str
+    model: Optional[str] = "claude"
 
 
-@api.post("/wardrobe/items")
-async def add_wardrobe_item(body: AddItemIn, current=Depends(get_current_user)):
+class ProductPhotoIn(BaseModel):
+    image_b64: str
+    shadow: bool = False
+    model: Literal["isnet-general-use", "birefnet-general-lite"] = "isnet-general-use"
+
+
+_photo_semaphore = asyncio.Semaphore(1)
+
+
+@api.post("/photos/classify")
+async def classify_photo(body: ProductPhotoIn):
+    if len(body.image_b64) > 24_000_000:
+        raise HTTPException(413, "Photo is too large. Use an image smaller than 18 MB.")
+    try:
+        raw = base64.b64decode(body.image_b64, validate=True)
+        image = Image.open(io.BytesIO(raw))
+        if image.width * image.height > 40_000_000:
+            raise ValueError("Image dimensions too large")
+        image.load()
+    except Exception:
+        raise HTTPException(422, "Could not read this image. Use a smaller PNG or JPEG.")
+    async with _photo_semaphore:
+        try:
+            from clothing_classifier import classify_clothing
+            return await asyncio.to_thread(classify_clothing, image)
+        except Exception:
+            log.exception("Local classification failed")
+            raise HTTPException(503, "Local classification unavailable. Check model download and Python dependencies. You can still label and save manually.")
+
+
+@api.post("/photos/cleanup")
+async def cleanup_photo(body: ProductPhotoIn):
+    """Local CPU processing only: no key and no external image service."""
+    if len(body.image_b64) > 24_000_000:
+        raise HTTPException(413, "Photo is too large. Use an image smaller than 18 MB.")
+    try:
+        raw = base64.b64decode(body.image_b64, validate=True)
+    except (ValueError, base64.binascii.Error):
+        raise HTTPException(422, "Invalid image encoding.")
+
+    def process():
+        from tempfile import TemporaryDirectory
+        from uuid import uuid4
+        from product_photo import clean_product_photo, CleanupOptions
+        with TemporaryDirectory(prefix="wardmatch-photo-") as directory:
+            source = Path(directory) / (uuid4().hex + ".png")
+            target = Path(directory) / "clean.png"
+            source.write_bytes(raw)
+            result = clean_product_photo(source, target, CleanupOptions(
+                model=body.model, shadow=body.shadow, review_dir=ROOT_DIR / "needs_review",
+            ))
+            if result.status != "ok":
+                message = "Could not read this image." if result.status == "skipped" else "The garment mask is too small. A copy was kept in the backend needs_review folder. Disable cleanup to save the original."
+                raise HTTPException(422, message)
+            return {"image_b64": base64.b64encode(target.read_bytes()).decode("ascii"),
+                    "rotation_degrees": result.rotation_degrees}
+    async with _photo_semaphore:
+        try:
+            return await asyncio.to_thread(process)
+        except HTTPException:
+            raise
+        except Exception:
+            log.exception("Local product photo cleanup failed")
+            raise HTTPException(503, "Local cleanup failed. Check Python dependencies/model download, or disable cleanup and save the original.")
+
+
+@api.post("/ai/process-item")
+async def process_item(body: ProcessItemIn):
     shrunk = _shrink_b64(body.image_b64, max_side=900)
-
-    # Background removal via Nano Banana — also straighten/flatten wrinkled garments
-    cutout_b64 = await _gemini_image_edit(
-        prompt=(
-            "Isolate the single clothing item or accessory in this photo. "
-            "Remove the background completely and replace it with a clean, "
-            "uniform soft cream background (#F4F1EA). "
-            "If the garment is wrinkled, folded, crumpled, hanging unevenly, on a hanger, "
-            "or laid out poorly, render it as if it were freshly steamed and laid perfectly flat "
-            "from a top-down view — smooth fabric, symmetrical silhouette, sleeves/legs "
-            "naturally extended, no creases or wrinkles. Show the item in its most flattering, "
-            "catalog-ready arrangement. Keep the EXACT same color, pattern, fabric, hardware, "
-            "and design — do not change the garment itself. "
-            "Center it with even margins. High-end fashion catalog cutout, editorial photography, "
-            "soft even lighting, sharp focus. Return only the edited image."
-        ),
-        ref_b64s=[shrunk],
-    )
+    cutout_b64 = await asyncio.to_thread(_local_remove_bg, shrunk, max_side=900)
     cutout = cutout_b64 or shrunk
-
-    # Classify category + color + needs_bottom via Claude vision
     category = body.category
     color = body.color
     tags = body.tags or []
-    needs_bottom = False  # only meaningful when category == "dresses"
-    ai_meta = await _stylist_llm(
-        prompt=(
-            "Analyze this clothing item. Reply in this exact format, four lines, no extra text:\n"
-            "category: <one of tops, bottoms, dresses, outerwear, shoes, accessories>\n"
-            "color: <one or two word dominant color, e.g. 'navy blue' or 'cream'>\n"
-            "tags: <3 short comma-separated style tags, e.g. 'casual, cotton, minimalist'>\n"
-            "needs_bottom: <yes or no>\n"
-            "Rules for needs_bottom:\n"
-            "- Answer 'yes' ONLY if this is a top-style garment that REQUIRES a separate bottom to be worn — "
-            "this includes Indian kurtis/kurtas (long tunics), long shirts, tunic tops, blouses, crop tops, "
-            "any top, sweater, t-shirt, hoodie, jacket, outerwear, or any item that does not cover the legs.\n"
-            "- Answer 'no' if this is a complete one-piece garment that is worn WITHOUT a separate bottom — "
-            "this includes western dresses, frocks, gowns, maxi dresses, midi dresses, mini dresses, "
-            "jumpsuits, rompers, sarees, lehengas, anarkalis, abayas, full-length kaftans, robes.\n"
-            "- For bottoms, shoes, accessories: answer 'no'."
-        ),
-        ref_b64s=[shrunk],
+    needs_bottom = False
+    meta_prompt = (
+        "Analyze this clothing item. Reply in this exact format, four lines, no extra text:\n"
+        "category: <one of tops, bottoms, dresses, outerwear, shoes, accessories>\n"
+        "color: <one or two word dominant color, e.g. 'navy blue' or 'cream'>\n"
+        "tags: <3 short comma-separated style tags, e.g. 'casual, cotton, minimalist'>\n"
+        "needs_bottom: <yes or no>\n"
+        "Rules for needs_bottom:\n"
+        "- Answer 'yes' ONLY if this is a top-style garment that REQUIRES a separate bottom to be worn — "
+        "this includes Indian kurtis/kurtas (long tunics), long shirts, tunic tops, blouses, crop tops, "
+        "any top, sweater, t-shirt, hoodie, jacket, outerwear, or any item that does not cover the legs.\n"
+        "- Answer 'no' if this is a complete one-piece garment that is worn WITHOUT a separate bottom — "
+        "this includes western dresses, frocks, gowns, maxi dresses, midi dresses, mini dresses, "
+        "jumpsuits, rompers, sarees, lehengas, anarkalis, abayas, full-length kaftans, robes.\n"
+        "- For bottoms, shoes, accessories: answer 'no'."
     )
+    ai_meta = ""
+    for provider, model_name in [("anthropic", "claude-sonnet-4-6"), ("gemini", "gemini-2.5-flash")]:
+        try:
+            ai_meta = await _llm_text(
+                api_key=body.api_key, prompt=meta_prompt, ref_b64s=[shrunk],
+                model_provider=provider, model_name=model_name,
+                system="You are a world-class AI fashion stylist.",
+            )
+            if ai_meta and "I'm having trouble" not in ai_meta:
+                break
+        except HTTPException as e:
+            if e.status_code in (401, 403):
+                raise
+            ai_meta = ""
+        except Exception as e:
+            log.warning("meta extraction via %s failed: %s", provider, type(e).__name__)
+            ai_meta = ""
+    if not ai_meta:
+        raise HTTPException(502, "Photo tagging failed. Retry or add this item manually.")
     for line in ai_meta.splitlines():
         line = line.strip().lower()
         if line.startswith("category:") and not category:
@@ -249,99 +363,30 @@ async def add_wardrobe_item(body: AddItemIn, current=Depends(get_current_user)):
             tags = [t.strip() for t in line.split(":", 1)[1].split(",") if t.strip()]
         elif line.startswith("needs_bottom:"):
             needs_bottom = line.split(":", 1)[1].strip().startswith("y")
-
-    item = {
-        "id": str(uuid.uuid4()),
-        "user_id": current["id"],
-        "image_b64": cutout,
-        "category": (category or "tops").lower(),
-        "color": (color or "neutral").lower(),
-        "tags": tags[:5],
-        "needs_bottom": bool(needs_bottom),
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    await db.wardrobe.insert_one(dict(item))
-    item.pop("_id", None)
-    return item
-
-
-@api.get("/wardrobe/items")
-async def list_wardrobe(category: Optional[str] = None, current=Depends(get_current_user)):
-    q: Dict[str, Any] = {"user_id": current["id"]}
-    if category and category.lower() != "all":
-        q["category"] = category.lower()
-    items = await db.wardrobe.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
-    return items
-
-
-@api.get("/wardrobe/items/{item_id}")
-async def get_item(item_id: str, current=Depends(get_current_user)):
-    item = await db.wardrobe.find_one({"id": item_id, "user_id": current["id"]}, {"_id": 0})
-    if not item:
-        raise HTTPException(404, "Item not found")
-    return item
-
-
-@api.patch("/wardrobe/items/{item_id}")
-async def update_item(item_id: str, body: ItemMetaUpdate, current=Depends(get_current_user)):
-    update = {k: v for k, v in body.dict().items() if v is not None}
-    if not update:
-        return {"ok": True}
-    res = await db.wardrobe.update_one({"id": item_id, "user_id": current["id"]}, {"$set": update})
-    if res.matched_count == 0:
-        raise HTTPException(404, "Item not found")
-    item = await db.wardrobe.find_one({"id": item_id, "user_id": current["id"]}, {"_id": 0})
-    return item
-
-
-@api.delete("/wardrobe/items/{item_id}")
-async def delete_item(item_id: str, current=Depends(get_current_user)):
-    await db.wardrobe.delete_one({"id": item_id, "user_id": current["id"]})
-    return {"ok": True}
-
-
-# ===================== OUTFITS =====================
-
-class GenerateOutfitIn(BaseModel):
-    occasion: Optional[str] = "casual everyday"
-    style_note: Optional[str] = None
-
-class TryOnIn(BaseModel):
-    outfit_id: str
-    selfie_b64: Optional[str] = None  # if provided, tries on user; else generic model
+    if category not in {"tops", "bottoms", "dresses", "outerwear", "shoes", "accessories"} or not color:
+        raise HTTPException(502, "Photo tagging returned invalid labels. Add this item manually.")
+    return {"image_b64": cutout, "category": (category or "tops").lower(), "color": (color or "neutral").lower(), "tags": tags[:5], "needs_bottom": bool(needs_bottom)}
 
 
 def _pick_items(items: List[dict]) -> List[dict]:
-    """Heuristic: pick one of (top|dress|kurti+bottoms), one shoes, maybe outerwear/accessories.
-
-    Smart handling of dresses:
-    - If picked dress has needs_bottom=True (e.g. kurti, long tunic, long shirt) -> ALSO add bottoms.
-    - Otherwise (frock, gown, maxi/midi/mini dress, jumpsuit) -> no bottoms.
-    """
     by_cat: Dict[str, List[dict]] = {}
     for it in items:
         by_cat.setdefault(it["category"], []).append(it)
     chosen: List[dict] = []
-    import random
-
     use_dress = "dresses" in by_cat and (random.random() < 0.4 or "tops" not in by_cat)
     if use_dress:
         dress = random.choice(by_cat["dresses"])
         chosen.append(dress)
-        # If the dress needs a bottom (kurti / long tunic / long shirt), pair it
         if dress.get("needs_bottom") and "bottoms" in by_cat:
             chosen.append(random.choice(by_cat["bottoms"]))
     else:
         if "tops" in by_cat:
             top = random.choice(by_cat["tops"])
             chosen.append(top)
-            # If the "top" is actually flagged needs_bottom=False (very rare e.g. romper miscategorized),
-            # still try to add bottoms for tops by default
             if "bottoms" in by_cat:
                 chosen.append(random.choice(by_cat["bottoms"]))
         elif "bottoms" in by_cat:
             chosen.append(random.choice(by_cat["bottoms"]))
-
     if "shoes" in by_cat:
         chosen.append(random.choice(by_cat["shoes"]))
     if "outerwear" in by_cat and random.random() < 0.6:
@@ -351,202 +396,435 @@ def _pick_items(items: List[dict]) -> List[dict]:
     return chosen
 
 
-@api.post("/outfits/generate")
-async def generate_outfit(body: GenerateOutfitIn, current=Depends(get_current_user)):
-    items = await db.wardrobe.find({"user_id": current["id"]}, {"_id": 0}).to_list(500)
-    if len(items) < 2:
-        raise HTTPException(400, "Add at least 2 wardrobe items to generate an outfit.")
+def _strip_html(text: str) -> str:
+    clean = re.sub(r"<[^>]+>", " ", text or "")
+    clean = html.unescape(clean)
+    return re.sub(r"\s+", " ", clean).strip()
 
-    chosen = _pick_items(items)
+
+def _parse_feed_bytes(content: bytes) -> List[Dict[str, str]]:
+    try:
+        root = ET.fromstring(content)
+    except ET.ParseError:
+        return []
+    entries: List[Dict[str, str]] = []
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        if title:
+            entries.append({
+                "title": title,
+                "description": _strip_html(item.findtext("description") or "")[:300],
+                "link": (item.findtext("link") or "").strip(),
+            })
+    if not entries:
+        ns = {"a": "http://www.w3.org/2005/Atom"}
+        for e in root.findall(".//a:entry", ns):
+            title = (e.findtext("a:title", namespaces=ns) or "").strip()
+            if not title:
+                continue
+            desc = e.findtext("a:summary", namespaces=ns) or e.findtext("a:content", namespaces=ns) or ""
+            link_el = e.find("a:link", ns)
+            entries.append({
+                "title": title,
+                "description": _strip_html(desc)[:300],
+                "link": link_el.get("href", "") if link_el is not None else "",
+            })
+    return entries
+
+
+def _is_fashion_entry(entry: Dict[str, str]) -> bool:
+    text = f"{entry.get('title', '')} {entry.get('description', '')}".lower()
+    return any(k in text for k in FASHION_KEYWORDS)
+
+
+async def _fetch_trend_headlines() -> Tuple[List[Dict[str, str]], List[str]]:
+    async def fetch_one(name: str, url: str):
+        async with httpx.AsyncClient(timeout=12, follow_redirects=True,
+                                     headers={"User-Agent": "WardMatch/1.0 (trend digest)"}) as client:
+            r = await client.get(url)
+            r.raise_for_status()
+            return name, r.content
+
+    results = await asyncio.gather(*[fetch_one(n, u) for n, u in TREND_FEEDS],
+                                   return_exceptions=True)
+    entries: List[Dict[str, str]] = []
+    sources: List[str] = []
+    for res in results:
+        if isinstance(res, BaseException):
+            log.warning("trend feed failed: %s", type(res).__name__)
+            continue
+        name, content = res
+        parsed = [e for e in _parse_feed_bytes(content) if _is_fashion_entry(e)]
+        if parsed:
+            sources.append(name)
+            entries.extend(parsed[:15])
+    seen, unique = set(), []
+    for e in entries:
+        key = e["title"].lower()
+        if key not in seen:
+            seen.add(key)
+            unique.append(e)
+    return unique[:40], sources
+
+
+def _normalize_brief(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    themes = []
+    for t in data.get("themes", []) or []:
+        if isinstance(t, dict) and str(t.get("name", "")).strip():
+            themes.append({"name": str(t["name"]).strip()[:80],
+                           "description": str(t.get("description", "")).strip()[:300]})
+    themes = themes[:6]
+    colors = []
+    for c in data.get("colors", []) or []:
+        if isinstance(c, dict):
+            hexv = str(c.get("hex", "")).strip()
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", hexv):
+                colors.append({"name": str(c.get("name", "")).strip()[:40] or hexv, "hex": hexv})
+    colors = colors[:8]
+    silhouettes = [str(x).strip()[:80] for x in (data.get("silhouettes") or []) if str(x).strip()][:6]
+    notes = [str(x).strip()[:200] for x in (data.get("styling_notes") or []) if str(x).strip()][:5]
+    if not themes and not colors:
+        return None
+    return {
+        "season": str(data.get("season", "")).strip()[:60],
+        "headline": str(data.get("headline", "")).strip()[:140] or "What's trending now",
+        "themes": themes,
+        "colors": colors,
+        "silhouettes": silhouettes,
+        "styling_notes": notes,
+    }
+
+
+def _parse_brief_json(raw: str, sources: List[str]) -> Optional[Dict[str, Any]]:
+    try:
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip(), flags=re.MULTILINE)
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if start == -1 or end <= start:
+            return None
+        brief = _normalize_brief(json.loads(cleaned[start:end + 1]))
+    except Exception:
+        return None
+    if brief:
+        brief["source"] = "rss+ai"
+        brief["sources"] = sources
+    return brief
+
+
+DISTILL_PROMPT = (
+    "These are the latest headlines and snippets from top fashion publications this week:\n"
+    "{headlines}\n\n"
+    "Distill them into a concise trend brief for someone planning outfits right now. "
+    "Reply with valid JSON only, no markdown, in this exact shape:\n"
+    '{{"season": "<current season context e.g. Fall 2026>",'
+    ' "headline": "<one catchy sentence summarizing the mood of the moment>",'
+    ' "themes": [{{"name": "<2-4 word trend name>", "description": "<1-2 sentences>"}}],'
+    ' "colors": [{{"name": "<color name>", "hex": "<#RRGGBB>"}}],'
+    ' "silhouettes": ["<silhouette or garment trend>"],'
+    ' "styling_notes": ["<specific actionable styling tip grounded in these trends>"]}}\n'
+    "Rules: 4-6 themes, 5-8 colors with valid hex codes, 4-6 silhouettes, 3-5 styling notes. "
+    "Only include trends actually supported by the provided headlines; do not invent."
+)
+
+
+async def _distill_brief(api_key: str, headlines: List[Dict[str, str]],
+                         sources: List[str]) -> Optional[Dict[str, Any]]:
+    text = "\n".join(f"- {h['title']}: {h.get('description', '')}" for h in headlines[:30])
+    raw = await _llm_text(
+        api_key=api_key, prompt=DISTILL_PROMPT.format(headlines=text), ref_b64s=[],
+        model_provider="gemini", model_name="gemini-2.5-flash",
+        system="You are a fashion trend analyst. Reply with valid JSON only.",
+    )
+    if not raw or raw.startswith("I'm having trouble"):
+        return None
+    return _parse_brief_json(raw, sources)
+
+
+def _brief_from_headlines(headlines: List[Dict[str, str]], sources: List[str]) -> Dict[str, Any]:
+    return {
+        "season": "",
+        "headline": "This week in fashion",
+        "themes": [{"name": h["title"][:70], "description": h.get("description", "")[:200]}
+                   for h in headlines[:6]],
+        "colors": [],
+        "silhouettes": [],
+        "styling_notes": [],
+        "source": "rss",
+        "sources": sources,
+    }
+
+
+AI_TREND_PROMPT = (
+    "You cannot browse the internet. From your most recent knowledge of the current fashion "
+    "cycle, produce a trend brief for someone planning outfits right now. Reply with valid JSON "
+    'only, no markdown, in this exact shape: {"season": "...", "headline": "...", '
+    '"themes": [{"name": "...", "description": "..."}], "colors": [{"name": "...", "hex": "#RRGGBB"}], '
+    '"silhouettes": ["..."], "styling_notes": ["..."]}. '
+    "4-6 themes, 5-8 colors with valid hex codes, 4-6 silhouettes, 3-5 styling notes."
+)
+
+
+async def _ai_knowledge_brief(api_key: str) -> Optional[Dict[str, Any]]:
+    raw = await _llm_text(
+        api_key=api_key, prompt=AI_TREND_PROMPT, ref_b64s=[],
+        model_provider="gemini", model_name="gemini-2.5-flash",
+        system="You are a fashion trend analyst. Reply with valid JSON only.",
+    )
+    if not raw or raw.startswith("I'm having trouble"):
+        return None
+    brief = _parse_brief_json(raw, [])
+    if brief:
+        brief["source"] = "ai"
+    return brief
+
+
+def _load_trends_cache() -> Optional[Dict[str, Any]]:
+    try:
+        data = json.loads(TRENDS_CACHE_PATH.read_text(encoding="utf-8"))
+        gen = datetime.fromisoformat(data["generated_at"])
+        age_hours = (datetime.now(timezone.utc) - gen).total_seconds() / 3600
+        if age_hours < TREND_TTL_HOURS and data.get("brief"):
+            return data
+    except Exception:
+        pass
+    return None
+
+
+def _save_trends_cache(payload: Dict[str, Any]) -> None:
+    try:
+        TRENDS_CACHE_PATH.write_text(json.dumps(payload), encoding="utf-8")
+    except Exception as e:
+        log.warning("trends cache write failed: %s", type(e).__name__)
+
+
+async def get_trend_brief(api_key: Optional[str], refresh: bool = False) -> Dict[str, Any]:
+    if not refresh:
+        cached = _load_trends_cache()
+        if cached:
+            brief = dict(cached["brief"])
+            brief.setdefault("source", cached.get("source", "rss+ai"))
+            brief.setdefault("sources", cached.get("sources", []))
+            return {**brief, "generated_at": cached["generated_at"], "from_cache": True}
+
+    headlines, sources = await _fetch_trend_headlines()
+    brief: Optional[Dict[str, Any]] = None
+    if headlines and api_key:
+        try:
+            brief = await _distill_brief(api_key, headlines, sources)
+        except HTTPException as e:
+            if e.status_code in (401, 403):
+                raise
+            log.warning("trend distill failed: %s", e.detail)
+        except Exception as e:
+            log.warning("trend distill failed: %s", type(e).__name__)
+    if brief is None and headlines:
+        brief = _brief_from_headlines(headlines, sources)
+    if brief is None and api_key:
+        brief = await _ai_knowledge_brief(api_key)
+    if brief is None:
+        raise HTTPException(503, "Could not load trends right now. Check your connection, or add an API key in Settings.")
+
+    payload = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "source": brief.get("source", "rss"),
+        "sources": brief.get("sources", []),
+        "brief": brief,
+    }
+    _save_trends_cache(payload)
+    return {**brief, "generated_at": payload["generated_at"], "from_cache": False}
+
+
+PICK_PROMPT = (
+    "You are styling a real outfit from a real wardrobe. Pick the single best coherent "
+    "combination of items (3-6 pieces: a top or dress, a bottom if needed, shoes, and "
+    "optionally outerwear/accessory).\n\n"
+    "Occasion: {occasion}\n"
+    "{style_note}"
+    "{trend_context}"
+    "\nWardrobe (one item per line):\n{manifest}\n\n"
+    "Rules:\n"
+    "- Use only ids from the wardrobe list.\n"
+    "- Choose exactly one top OR one dress. If a top is chosen and bottoms exist, pick one bottom. "
+    "If the dress needs a bottom (kurti/tunic style), pick one bottom.\n"
+    "- Prefer shoes that fit the occasion; add outerwear or one accessory only if they elevate the look.\n"
+    "- Coordinate colors and honor the trend direction when given.\n"
+    'Reply with valid JSON only: {{"item_ids": ["..."], "why": "<1 sentence>"}}'
+)
+
+
+async def _llm_pick_items(api_key: str, items: List[Dict[str, Any]], brief: Dict[str, Any],
+                          occasion: str, style_note: Optional[str]) -> Optional[List[Dict[str, Any]]]:
+    manifest = "\n".join(
+        f"- id={i['id']} | {i['category']} | color: {i.get('color', 'unknown')} | "
+        f"tags: {', '.join(i.get('tags') or [])}"
+        + (" | needs a bottom" if i.get("needs_bottom") else "")
+        for i in items
+    )
+    trend_context = ""
+    if brief:
+        trend_context = (
+            f"\nCurrent trend brief (season: {brief.get('season', 'n/a')}): {brief.get('headline', '')}\n"
+            f"Themes: {json.dumps([t.get('name') for t in brief.get('themes', [])])}\n"
+            f"Trending colors: {json.dumps(brief.get('colors', []))}\n"
+            f"Silhouettes: {json.dumps(brief.get('silhouettes', []))}\n"
+            f"Styling notes: {json.dumps(brief.get('styling_notes', []))}\n"
+            "Weave the trends in naturally — the outfit should feel current but wearable.\n"
+        )
+    prompt = PICK_PROMPT.format(
+        occasion=occasion or "casual everyday",
+        style_note=f"Extra style note: {style_note}\n" if style_note else "",
+        trend_context=trend_context,
+        manifest=manifest,
+    )
+    raw = await _llm_text(
+        api_key=api_key, prompt=prompt, ref_b64s=[],
+        model_provider="gemini", model_name="gemini-2.5-flash",
+        system="You are a world-class fashion stylist. Reply with valid JSON only.",
+    )
+    if not raw or raw.startswith("I'm having trouble"):
+        return None
+    try:
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.MULTILINE)
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if start == -1 or end <= start:
+            return None
+        picked_ids = json.loads(cleaned[start:end + 1]).get("item_ids", [])
+    except Exception:
+        return None
+    if not isinstance(picked_ids, list):
+        return None
+    valid_ids = {i["id"] for i in items}
+    picked = [x for x in picked_ids if isinstance(x, str) and x in valid_ids]
+    by_id = {i["id"]: i for i in items}
+    chosen = [by_id[x] for x in dict.fromkeys(picked)]
+    if not valid_outfit(chosen):
+        return None
+    return chosen
+
+
+def valid_outfit(chosen: List[dict]) -> bool:
+    if not chosen or len(chosen) > 6:
+        return False
+    tops = [i for i in chosen if i["category"] == "tops"]
+    dresses = [i for i in chosen if i["category"] == "dresses"]
+    bottoms = [i for i in chosen if i["category"] == "bottoms"]
+    if len(tops) + len(dresses) != 1:
+        return False
+    needs = bool(tops) or bool(dresses and dresses[0].get("needs_bottom"))
+    return len(bottoms) == (1 if needs else 0)
+
+
+
+@api.post("/ai/trends")
+async def trends(body: TrendsIn):
+    return await get_trend_brief(body.api_key, body.refresh)
+
+
+@api.post("/ai/generate-outfit")
+async def generate_outfit(body: GenerateOutfitIn):
+    items = body.items
+    if not items:
+        raise HTTPException(400, "Add wardrobe items to generate an outfit.")
+    brief: Optional[Dict[str, Any]] = None
+    if body.trend_aware:
+        try:
+            brief = await get_trend_brief(body.api_key, refresh=False)
+        except HTTPException as e:
+            if e.status_code in (401, 403):
+                raise
+            log.warning("trends unavailable, styling without them: %s", e.detail)
+        except Exception as e:
+            log.warning("trends unavailable, styling without them: %s", type(e).__name__)
+    chosen: Optional[List[dict]] = None
+    if items:
+        try:
+            chosen = await _llm_pick_items(body.api_key, items, brief or {}, body.occasion, body.style_note)
+        except HTTPException:
+            raise
     if not chosen:
-        chosen = items[:3]
-
-    # Stylist text rationale
+        raise HTTPException(422, "Could not select a complete outfit. Add a top and bottom or a complete dress, then retry or use local matching.")
     summary = ", ".join([f"{i['color']} {i['category']}" for i in chosen])
-    rationale = await _stylist_llm(
+    trend_line = ""
+    if brief:
+        trend_line = (
+            f" Current trends to reference: {brief.get('headline', '')} "
+            f"(themes: {', '.join(t.get('name', '') for t in brief.get('themes', [])[:4])})."
+        )
+    rationale = await _llm_text(
+        api_key=body.api_key,
         prompt=(
             f"I'm building an outfit for {body.occasion}. The pieces are: {summary}. "
-            f"{('Extra style note: ' + body.style_note) if body.style_note else ''} "
+            f"{('Extra style note: ' + body.style_note) if body.style_note else ''}{trend_line} "
             "Write a short, magazine-style 2-sentence stylist rationale for this look. "
             "Be evocative but specific."
         ),
-        ref_b64s=[],
+        ref_b64s=[], model_provider="anthropic", model_name="claude-sonnet-4-6",
+        system="You are a world-class AI fashion stylist.",
     )
-
-    # Flat-lay composite via Nano Banana
-    flatlay_b64 = await _gemini_image_edit(
+    flatlay_b64 = await _emergent_image_edit(
+        api_key=body.api_key,
         prompt=(
             "Create a single editorial flat-lay photograph composing these clothing items "
             "neatly arranged on a soft cream background (#F4F1EA). High-end fashion magazine "
             "style, top-down view, soft shadows, balanced negative space. Do not add new items. "
             "Use only the garments shown. Return a single image."
         ),
-        ref_b64s=[_shrink_b64(i["image_b64"], 600) for i in chosen[:5]],
+        ref_b64s=[_shrink_b64(i["image_b64"], 600) for i in chosen],
     )
-
-    outfit = {
-        "id": str(uuid.uuid4()),
-        "user_id": current["id"],
+    if not flatlay_b64:
+        raise HTTPException(502, "The outfit preview could not be generated. Use local outfits or retry later.")
+    return {
         "item_ids": [i["id"] for i in chosen],
         "occasion": body.occasion,
         "rationale": rationale,
         "flatlay_b64": flatlay_b64 or "",
-        "tryon_b64": "",
-        "saved": False,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "items": chosen,
+        "trend_aware": bool(body.trend_aware and brief),
+        "trend_headline": (brief or {}).get("headline", ""),
     }
-    await db.outfits.insert_one(dict(outfit))
-    outfit.pop("_id", None)
-    outfit["items"] = chosen
-    return outfit
 
 
-@api.post("/outfits/tryon")
-async def tryon(body: TryOnIn, current=Depends(get_current_user)):
-    outfit = await db.outfits.find_one({"id": body.outfit_id, "user_id": current["id"]}, {"_id": 0})
-    if not outfit:
-        raise HTTPException(404, "Outfit not found")
-    items = await db.wardrobe.find({"id": {"$in": outfit["item_ids"]}, "user_id": current["id"]}, {"_id": 0}).to_list(50)
-    refs = [_shrink_b64(i["image_b64"], 600) for i in items[:5]]
+@api.post("/ai/tryon")
+async def tryon(body: TryOnIn):
+    items = body.items
+    if not valid_outfit(items):
+        raise HTTPException(422, "This look is incomplete. Create a complete outfit before trying it on.")
+    refs = [_shrink_b64(i["image_b64"], 600) for i in items]
     if body.selfie_b64:
         refs = [_shrink_b64(body.selfie_b64, 900)] + refs
-        prompt = (
-            "Generate a photorealistic full-body try-on image of the person in the first image "
-            "wearing the outfit composed of the following garments. Keep the person's face, hair, "
-            "and skin tone identical. Studio lighting, soft cream backdrop, fashion editorial style."
-        )
+        prompt = "Generate a photorealistic full-body try-on image of the person in the first image wearing the outfit composed of the following garments. Keep the person's face, hair, and skin tone identical. Studio lighting, soft cream backdrop, fashion editorial style."
     else:
-        prompt = (
-            "Generate a photorealistic full-body fashion editorial photo of a model wearing the outfit "
-            "composed of the following garments. Studio lighting, soft cream backdrop, magazine style. "
-            "Do not change the garments."
-        )
-    tryon_b64 = await _gemini_image_edit(prompt, refs)
+        prompt = "Generate a photorealistic full-body fashion editorial photo of a model wearing the outfit composed of the following garments. Studio lighting, soft cream backdrop, magazine style. Do not change the garments."
+    tryon_b64 = await _emergent_image_edit(body.api_key, prompt, refs)
     if not tryon_b64:
         raise HTTPException(500, "Could not generate try-on image.")
-    await db.outfits.update_one({"id": body.outfit_id}, {"$set": {"tryon_b64": tryon_b64}})
-    outfit["tryon_b64"] = tryon_b64
-    return outfit
+    return {"tryon_b64": tryon_b64}
 
 
-@api.get("/outfits")
-async def list_outfits(saved_only: bool = False, current=Depends(get_current_user)):
-    q: Dict[str, Any] = {"user_id": current["id"]}
-    if saved_only:
-        q["saved"] = True
-    outs = await db.outfits.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
-    return outs
-
-
-@api.get("/outfits/{outfit_id}")
-async def get_outfit(outfit_id: str, current=Depends(get_current_user)):
-    outfit = await db.outfits.find_one({"id": outfit_id, "user_id": current["id"]}, {"_id": 0})
-    if not outfit:
-        raise HTTPException(404, "Outfit not found")
-    items = await db.wardrobe.find({"id": {"$in": outfit["item_ids"]}, "user_id": current["id"]}, {"_id": 0}).to_list(50)
-    outfit["items"] = items
-    return outfit
-
-
-@api.post("/outfits/{outfit_id}/save")
-async def save_outfit(outfit_id: str, current=Depends(get_current_user)):
-    res = await db.outfits.update_one({"id": outfit_id, "user_id": current["id"]}, {"$set": {"saved": True}})
-    if res.matched_count == 0:
-        raise HTTPException(404, "Outfit not found")
-    return {"ok": True}
-
-
-@api.delete("/outfits/{outfit_id}")
-async def delete_outfit(outfit_id: str, current=Depends(get_current_user)):
-    await db.outfits.delete_one({"id": outfit_id, "user_id": current["id"]})
-    return {"ok": True}
-
-
-# ===================== STYLIST CHAT =====================
-
-class ChatIn(BaseModel):
-    message: str
-    image_b64: Optional[str] = None
-    model: Optional[str] = "claude"  # 'claude' | 'gpt' | 'gemini'
-    session_id: Optional[str] = None
-
-
-MODEL_MAP = {
-    "claude": ("anthropic", "claude-sonnet-4-6"),
-    "gpt": ("openai", "gpt-5.2"),
-    "gemini": ("gemini", "gemini-3.1-pro-preview"),
-}
-
-
-@api.post("/stylist/chat")
-async def stylist_chat(body: ChatIn, current=Depends(get_current_user)):
-    sess_id = body.session_id or str(uuid.uuid4())
+@api.post("/ai/chat")
+async def stylist_chat(body: ChatIn):
     provider, model_name = MODEL_MAP.get(body.model or "claude", MODEL_MAP["claude"])
-
-    # Load history (last 12 messages)
-    history = await db.stylist_chats.find(
-        {"user_id": current["id"], "session_id": sess_id}, {"_id": 0}
-    ).sort("created_at", 1).to_list(50)
-
-    system_msg = (
-        "You are AltaAI, a world-class AI fashion stylist. You give specific, actionable, "
-        "warm but expert advice. Reference colors, silhouettes, fabrics, occasions. "
-        "Keep responses concise (under 150 words) and conversational."
-    )
-    # Build context: prepend history as plain text since LlmChat sessions are per-call.
-    history_text = "\n".join([f"User: {h['user_text']}\nStylist: {h['ai_text']}" for h in history[-6:]])
+    history_text = "\n".join([f"User: {h.get('user_text', '')}\nStylist: {h.get('ai_text', '')}" for h in body.history[-6:]])
     full_prompt = (history_text + "\n\nUser: " + body.message) if history_text else body.message
-
-    refs = []
-    if body.image_b64:
-        refs = [_shrink_b64(body.image_b64, 900)]
-
-    reply = await _stylist_llm(full_prompt, refs, provider, model_name, system_msg)
-
-    msg_doc = {
-        "id": str(uuid.uuid4()),
-        "user_id": current["id"],
-        "session_id": sess_id,
-        "user_text": body.message,
-        "user_image_b64": refs[0] if refs else "",
-        "ai_text": reply,
-        "model": body.model,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    await db.stylist_chats.insert_one(dict(msg_doc))
-    msg_doc.pop("_id", None)
-    return {"session_id": sess_id, "message": msg_doc}
+    refs = [_shrink_b64(body.image_b64, 900)] if body.image_b64 else []
+    reply = await _llm_text(api_key=body.api_key, prompt=full_prompt, ref_b64s=refs,
+        model_provider=provider, model_name=model_name, system=STYLIST_SYSTEM)
+    return {"ai_text": reply}
 
 
-@api.get("/stylist/history")
-async def stylist_history(session_id: Optional[str] = None, current=Depends(get_current_user)):
-    q: Dict[str, Any] = {"user_id": current["id"]}
-    if session_id:
-        q["session_id"] = session_id
-    msgs = await db.stylist_chats.find(q, {"_id": 0}).sort("created_at", 1).to_list(200)
-    return msgs
-
-
-# ===================== COLOR ANALYSIS =====================
-
-class ColorAnalysisIn(BaseModel):
-    selfie_b64: str
-
-
-@api.post("/color-analysis")
-async def color_analysis(body: ColorAnalysisIn, current=Depends(get_current_user)):
+@api.post("/ai/color-analysis")
+async def color_analysis(body: ColorAnalysisIn):
     shrunk = _shrink_b64(body.selfie_b64, 800)
     prompt = (
         "Analyze the person's complexion, hair, and eye color in this photo to determine their "
         "personal color season (Spring / Summer / Autumn / Winter). Then return your answer in "
-        "this exact format:\n"
-        "season: <season>\n"
-        "description: <one-sentence elegant description of their palette>\n"
+        "this exact format:\nseason: <season>\ndescription: <one-sentence elegant description of their palette>\n"
         "best_colors: <comma separated list of exactly 6 hex codes that flatter them, e.g. #A65D47, #1A1A1A>\n"
         "avoid_colors: <comma separated list of exactly 4 hex codes to avoid>"
     )
-    raw = await _stylist_llm(prompt, [shrunk])
-    parsed = {"season": "", "description": "", "best_colors": [], "avoid_colors": []}
+    raw = await _llm_text(api_key=body.api_key, prompt=prompt, ref_b64s=[shrunk],
+        model_provider="anthropic", model_name="claude-sonnet-4-6",
+        system="You are a world-class AI fashion stylist.")
+    parsed: Dict[str, Any] = {"season": "", "description": "", "best_colors": [], "avoid_colors": []}
     for line in raw.splitlines():
         s = line.strip()
         sl = s.lower()
@@ -558,60 +836,41 @@ async def color_analysis(body: ColorAnalysisIn, current=Depends(get_current_user
             parsed["best_colors"] = [c.strip() for c in s.split(":", 1)[1].split(",") if c.strip().startswith("#")]
         elif sl.startswith("avoid_colors:"):
             parsed["avoid_colors"] = [c.strip() for c in s.split(":", 1)[1].split(",") if c.strip().startswith("#")]
-
-    if not parsed["best_colors"]:
-        parsed["best_colors"] = ["#A65D47", "#1A1A1A", "#4A6B53", "#E2D7C1", "#607480", "#FDFBF7"]
-    if not parsed["avoid_colors"]:
-        parsed["avoid_colors"] = ["#FF69B4", "#00FF00", "#FFFF00", "#8B00FF"]
-    if not parsed["season"]:
-        parsed["season"] = "Warm Autumn"
-    if not parsed["description"]:
-        parsed["description"] = "Earthy, warm-toned palette with rich neutral grounding."
-
-    doc = {
-        "id": str(uuid.uuid4()),
-        "user_id": current["id"],
-        **parsed,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    await db.color_profiles.insert_one(dict(doc))
-    doc.pop("_id", None)
-    return doc
+    valid_hex = lambda c: bool(re.fullmatch(r"#[0-9a-fA-F]{6}", c))
+    if (not parsed["season"] or not parsed["description"]
+            or len(parsed["best_colors"]) != 6 or len(parsed["avoid_colors"]) != 4
+            or not all(valid_hex(c) for c in parsed["best_colors"] + parsed["avoid_colors"])):
+        raise HTTPException(502, "The analysis was incomplete. Try a clearer photo; no result has been saved.")
+    return parsed
 
 
-@api.get("/color-analysis/latest")
-async def latest_color_analysis(current=Depends(get_current_user)):
-    doc = await db.color_profiles.find_one({"user_id": current["id"]}, {"_id": 0}, sort=[("created_at", -1)])
-    return doc or {}
+@api.post("/ai/test-key")
+async def test_key(body: TestKeyIn):
+    provider, model_name = MODEL_MAP.get(body.model or "claude", MODEL_MAP["claude"])
+    try:
+        result = await _emergent_chat(body.api_key, provider, model_name,
+                                      "You are a connectivity test.", "Reply with exactly: OK", [])
+        return {"ok": True, "message": result["text"][:200]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.error("test key failed: %s", type(e).__name__)
+        raise HTTPException(502, "Could not reach the AI provider. Check your network and key.")
 
-
-# ===================== SHOP (mocked) =====================
 
 MOCK_PRODUCTS = [
-    {"id": "p1", "brand": "Toteme", "name": "Tailored Wool Trousers", "price": 410, "category": "bottoms",
-     "image_url": "https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=600&q=80"},
-    {"id": "p2", "brand": "The Row", "name": "Cashmere Crewneck", "price": 690, "category": "tops",
-     "image_url": "https://images.unsplash.com/photo-1620799140408-edc6dcb6d633?w=600&q=80"},
-    {"id": "p3", "brand": "Jacquemus", "name": "Linen Midi Dress", "price": 540, "category": "dresses",
-     "image_url": "https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?w=600&q=80"},
-    {"id": "p4", "brand": "Khaite", "name": "Leather Trench Coat", "price": 2200, "category": "outerwear",
-     "image_url": "https://images.unsplash.com/photo-1539109136881-3be0616acf4b?w=600&q=80"},
-    {"id": "p5", "brand": "Manolo Blahnik", "name": "Classic Pumps", "price": 745, "category": "shoes",
-     "image_url": "https://images.unsplash.com/photo-1543163521-1bf539c55dd2?w=600&q=80"},
-    {"id": "p6", "brand": "Bottega Veneta", "name": "Knit Crossbody", "price": 1850, "category": "accessories",
-     "image_url": "https://images.unsplash.com/photo-1591561954557-26941169b49e?w=600&q=80"},
-    {"id": "p7", "brand": "Lemaire", "name": "Croissant Bag", "price": 1480, "category": "accessories",
-     "image_url": "https://images.unsplash.com/photo-1584917865442-de89df76afd3?w=600&q=80"},
-    {"id": "p8", "brand": "Studio Nicholson", "name": "Wide-Leg Denim", "price": 295, "category": "bottoms",
-     "image_url": "https://images.unsplash.com/photo-1542272604-787c3835535d?w=600&q=80"},
-    {"id": "p9", "brand": "Acne Studios", "name": "Wool Overcoat", "price": 1100, "category": "outerwear",
-     "image_url": "https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=600&q=80"},
-    {"id": "p10", "brand": "Aeyde", "name": "Sling-Back Loafers", "price": 380, "category": "shoes",
-     "image_url": "https://images.unsplash.com/photo-1582897085656-c636d006a246?w=600&q=80"},
-    {"id": "p11", "brand": "Cos", "name": "Silk Blouse", "price": 135, "category": "tops",
-     "image_url": "https://images.unsplash.com/photo-1551489186-cf8726f514f8?w=600&q=80"},
-    {"id": "p12", "brand": "Reformation", "name": "Midi Slip Dress", "price": 248, "category": "dresses",
-     "image_url": "https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=600&q=80"},
+    {"id": "p1", "brand": "Toteme", "name": "Tailored Wool Trousers", "price": 410, "category": "bottoms", "image_url": "https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?w=600&q=80"},
+    {"id": "p2", "brand": "The Row", "name": "Cashmere Crewneck", "price": 690, "category": "tops", "image_url": "https://images.unsplash.com/photo-1620799140408-edc6dcb6d633?w=600&q=80"},
+    {"id": "p3", "brand": "Jacquemus", "name": "Linen Midi Dress", "price": 540, "category": "dresses", "image_url": "https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?w=600&q=80"},
+    {"id": "p4", "brand": "Khaite", "name": "Leather Trench Coat", "price": 2200, "category": "outerwear", "image_url": "https://images.unsplash.com/photo-1539109136881-3be0616acf4b?w=600&q=80"},
+    {"id": "p5", "brand": "Manolo Blahnik", "name": "Classic Pumps", "price": 745, "category": "shoes", "image_url": "https://images.unsplash.com/photo-1543163521-1bf539c55dd2?w=600&q=80"},
+    {"id": "p6", "brand": "Bottega Veneta", "name": "Knit Crossbody", "price": 1850, "category": "accessories", "image_url": "https://images.unsplash.com/photo-1591561954557-26941169b49e?w=600&q=80"},
+    {"id": "p7", "brand": "Lemaire", "name": "Croissant Bag", "price": 1480, "category": "accessories", "image_url": "https://images.unsplash.com/photo-1584917865442-de89df76afd3?w=600&q=80"},
+    {"id": "p8", "brand": "Studio Nicholson", "name": "Wide-Leg Denim", "price": 295, "category": "bottoms", "image_url": "https://images.unsplash.com/photo-1542272604-787c3835535d?w=600&q=80"},
+    {"id": "p9", "brand": "Acne Studios", "name": "Wool Overcoat", "price": 1100, "category": "outerwear", "image_url": "https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=600&q=80"},
+    {"id": "p10", "brand": "Aeyde", "name": "Sling-Back Loafers", "price": 380, "category": "shoes", "image_url": "https://images.unsplash.com/photo-1582897085656-c636d006a246?w=600&q=80"},
+    {"id": "p11", "brand": "Cos", "name": "Silk Blouse", "price": 135, "category": "tops", "image_url": "https://images.unsplash.com/photo-1551489186-cf8726f514f8?w=600&q=80"},
+    {"id": "p12", "brand": "Reformation", "name": "Midi Slip Dress", "price": 248, "category": "dresses", "image_url": "https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=600&q=80"},
 ]
 
 
@@ -622,24 +881,14 @@ async def shop_products(category: Optional[str] = None):
     return MOCK_PRODUCTS
 
 
-# ===================== HEALTH =====================
-
 @api.get("/")
 async def root():
-    return {"app": "AltaAI", "status": "ok"}
+    return {"app": "WardMatch", "status": "ok"}
 
 
 app.include_router(api)
+app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))

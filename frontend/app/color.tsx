@@ -4,11 +4,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
+import { useSettings } from '@/src/settings';
 import { api } from '@/src/api';
+import { showToast, errorMessage } from '@/src/toast';
 import { C, SP, F } from '@/src/theme';
 
 export default function ColorAnalysis() {
   const router = useRouter();
+  const { hasKey } = useSettings();
   const [b64, setB64] = useState<string | null>(null);
   const [result, setResult] = useState<{ season: string; description: string; best_colors: string[]; avoid_colors: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -16,14 +19,15 @@ export default function ColorAnalysis() {
   useEffect(() => { api.latestColor().then(r => { if (r?.season) setResult(r as any); }); }, []);
 
   const pick = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, base64: true, quality: 0.8 });
-    if (!r.canceled && r.assets[0].base64) setB64(r.assets[0].base64);
+    if (!hasKey) { router.push('/api-key'); return; }
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], base64: true, quality: 0.8 });
+    if (!r.canceled && r.assets[0].base64) { setB64(r.assets[0].base64); setResult(null); }
   };
 
   const analyze = async () => {
     if (!b64) return;
     setBusy(true);
-    try { setResult(await api.colorAnalyze(b64)); } catch {}
+    try { setResult(await api.colorAnalyze(b64)); } catch (e) { showToast(errorMessage(e)); }
     setBusy(false);
   };
 
@@ -36,7 +40,7 @@ export default function ColorAnalysis() {
       </View>
       <ScrollView contentContainerStyle={{ padding: SP.xl, paddingBottom: 120 }}>
         <Text style={s.title}>Discover your{'\n'}seasonal palette.</Text>
-        <Text style={s.sub}>Upload a clear selfie in natural light.</Text>
+        <Text style={s.sub}>Optional online AI analysis. Your selfie is uploaded to the backend and AI provider; a key is required.</Text>
 
         <Pressable style={s.uploader} onPress={pick} testID="color-upload-btn">
           {b64 ? (

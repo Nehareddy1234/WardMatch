@@ -121,3 +121,22 @@ kurti retry refreshed its category and retained a manually edited color.
 Regression tests cover oversized input, matting-memory fallback, alternate-model
 routing, output geometry and keyless classification. The browser keeps these
 photos pending for the user's review rather than saving them automatically.
+
+## Garment straightening
+
+Automatic cleanup now estimates the torso axis from a distance-transform core,
+fits row centers robustly, and falls back to PCA/minimum-area-rectangle symmetry
+when a reliable torso cannot be found. Drooping sleeves and narrow straps are
+excluded only from orientation analysis; the full original alpha is rotated on
+an expanded canvas, preserving sleeves, proportions, colors and patterns.
+The result is centered and fitted into the same white square with 8% minimum padding.
+
+Python: `straighten_garment(rgba_uint8, max_tilt=35, rotation_degrees=None)` returns
+`(straightened_rgba, applied_angle)`. The regular `clean_product_photo` function
+uses it automatically. For manual correction, use `CleanupOptions(rotation_degrees=-8)`
+or `python product_photo.py input.jpg output.png --rotation -8`. Positive angles
+rotate counterclockwise. `--no-straighten` retains the source orientation.
+The cleanup endpoint also accepts `rotation_degrees` between -45 and 45.
+
+This aligns the photographed garment; folded sleeves, wrinkles, and fabric
+outside the original photograph still require physical rearrangement or editing.

@@ -16,7 +16,7 @@ import httpx
 from fastapi import FastAPI, APIRouter, HTTPException
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from PIL import Image
 
 ROOT_DIR = Path(__file__).parent
@@ -248,6 +248,7 @@ class ProductPhotoIn(BaseModel):
     image_b64: str
     shadow: bool = False
     model: Literal["isnet-general-use", "birefnet-general-lite"] = "isnet-general-use"
+    rotation_degrees: Optional[float] = Field(default=None, ge=-45, le=45, allow_inf_nan=False)
 
 
 _photo_semaphore = asyncio.Semaphore(1)
@@ -293,7 +294,8 @@ async def cleanup_photo(body: ProductPhotoIn):
             target = Path(directory) / "clean.png"
             source.write_bytes(raw)
             result = clean_product_photo(source, target, CleanupOptions(
-                model=body.model, shadow=body.shadow, review_dir=ROOT_DIR / "needs_review",
+                model=body.model, shadow=body.shadow, rotation_degrees=body.rotation_degrees,
+                review_dir=ROOT_DIR / "needs_review",
             ))
             if result.status != "ok":
                 message = "Could not read this image." if result.status == "skipped" else "The garment mask is too small. A copy was kept in the backend needs_review folder. Disable cleanup to save the original."

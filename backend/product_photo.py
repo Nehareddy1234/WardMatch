@@ -49,6 +49,7 @@ class CleanupOptions:
     shadow: bool = False
     jpeg: bool = False
     max_tilt: float = 35.0
+    rotation_degrees: float | None = None
     review_dir: Path | None = None
     # White means keep/remove respectively, in EXIF-oriented input coordinates.
     mask_path: Path | None = None
@@ -66,6 +67,8 @@ class CleanupOptions:
             raise ValueError("size must be >=64 and padding between 0.02 and 0.4")
         if not 1 <= self.feather_px <= 2 or not 0 <= self.max_tilt <= 45:
             raise ValueError("feather_px must be 1–2; max_tilt must be 0–45")
+        if self.rotation_degrees is not None and (not math.isfinite(self.rotation_degrees) or abs(self.rotation_degrees) > 45):
+            raise ValueError("rotation_degrees must be finite and between -45 and 45")
         if self.smooth_wrinkles and self.wrinkle_editor is None:
             raise ValueError("--smooth-wrinkles requires an explicitly configured editor")
         if self.perspective_aspect is not None and self.perspective_aspect <= 0:
@@ -186,11 +189,54 @@ def _rotation_matrix(shape: tuple[int, int], angle: float) -> tuple[np.ndarray, 
     return matrix, (nw, nh)
 
 
+def _body_rotation(mask: np.ndarray) -> float | None:
+    """Fit the lower torso axis, rejecting wider sleeve rows and curved hems."""
+    binary = np.pad(mask.astype(np.uint8), 1)
+    distance = cv2.distanceTransform(binary, cv2.DIST_L2, 5)[1:-1, 1:-1]
+    if distance.max() < 3:
+        return None
+    # Distance-based erosion is for orientation analysis ONLY. It suppresses
+    # narrow sleeves/straps without ever changing the exported garment alpha.
+    mask = distance > .65 * distance.max()
+    ys, _ = np.nonzero(mask)
+    if len(ys) < 50:
+        return None
+    height = int(ys.max() - ys.min() + 1)
+    rows = []
+    for y in range(int(ys.min() + .45 * height), int(ys.min() + .85 * height)):
+        columns = np.flatnonzero(mask[y])
+        if len(columns):
+            rows.append((float((columns[0] + columns[-1]) / 2), float(y), float(columns[-1] - columns[0] + 1)))
+    if len(rows) < 15:
+        return None
+    points = np.asarray(rows, dtype=np.float32)
+    width = np.median(points[:, 2])
+    points = points[(points[:, 2] >= .75 * width) & (points[:, 2] <= 1.25 * width), :2]
+    if len(points) < 15 or np.ptp(points[:, 1]) < .2 * height:
+        return None
+    vx, vy, x0, y0 = cv2.fitLine(points, cv2.DIST_HUBER, 0, .01, .01).ravel()
+    if abs(vy) < .5:
+        return None
+    residual = np.abs(points[:, 0] - (x0 + (points[:, 1] - y0) * vx / vy))
+    if np.quantile(residual, .8) > max(1.5, width * .025):
+        return None
+    return -math.degrees(math.atan(float(vx / vy)))
+
+
 def _estimate_rotation(alpha: np.ndarray, limit: float) -> float:
+    if limit == 0:
+        return 0.0
     mask = (alpha > 128).astype(np.uint8)
     scale = min(1.0, 300 / max(mask.shape))
     mask = cv2.resize(mask, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
     ys, xs = np.nonzero(mask)
+    if len(xs) < 3:
+        return 0.0
+    # A drooping sleeve can pull the whole silhouette's symmetry axis sideways.
+    # Prefer a well-supported torso centerline; retain PCA/symmetry as fallback.
+    body_angle = _body_rotation(mask)
+    if body_angle is not None and abs(body_angle) <= limit:
+        return 0.0 if abs(body_angle) < .35 else body_angle
     points = np.column_stack((xs, ys)).astype(np.float32)
     _, vectors = cv2.PCACompute(points, mean=None)
     rect = cv2.boxPoints(cv2.minAreaRect(points))
@@ -212,6 +258,25 @@ def _estimate_rotation(alpha: np.ndarray, limit: float) -> float:
     best = max(candidates, key=score)
     refined = [a for a in np.arange(best - 2, best + 2.01, 0.25) if abs(a) <= limit]
     return float(max(refined + [best], key=score))
+
+
+def straighten_garment(rgba: np.ndarray, max_tilt: float = 35.0,
+                       rotation_degrees: float | None = None) -> tuple[np.ndarray, float]:
+    """Upright alignment on an expanded canvas. Positive override rotates CCW.
+
+    Uniform rotation preserves sleeve proportions and patterns. It cannot unfold
+    a sleeve, remove wrinkles, or reconstruct fabric missing from the photograph.
+    """
+    if rgba.ndim != 3 or rgba.shape[2] != 4 or rgba.dtype != np.uint8:
+        raise ValueError("Expected a uint8 RGBA garment cutout")
+    if not 0 <= max_tilt <= 45 or (rotation_degrees is not None and
+            (not math.isfinite(rotation_degrees) or abs(rotation_degrees) > 45)):
+        raise ValueError("Rotation must be within -45 to 45 degrees")
+    angle = _estimate_rotation(rgba[..., 3], max_tilt) if rotation_degrees is None else rotation_degrees
+    if abs(angle) < .01:
+        return rgba.copy(), 0.0
+    matrix, size = _rotation_matrix(rgba.shape[:2], angle)
+    return _warp(rgba, np.vstack((matrix, [0, 0, 1])), size), float(angle)
 
 
 def _warp(rgba: np.ndarray, matrix: np.ndarray, size: tuple[int, int]) -> np.ndarray:
@@ -331,9 +396,7 @@ def clean_product_photo(
 
     if opts.perspective_corners is not None:
         rgba = _perspective(rgba, opts)
-    angle = _estimate_rotation(rgba[..., 3], opts.max_tilt)
-    matrix, size = _rotation_matrix(rgba.shape[:2], angle)
-    rgba = _warp(rgba, np.vstack((matrix, [0, 0, 1])), size)
+    rgba, angle = straighten_garment(rgba, opts.max_tilt, opts.rotation_degrees)
     if opts.smooth_wrinkles:
         assert opts.wrinkle_editor is not None
         edited = opts.wrinkle_editor.edit(Image.fromarray(rgba).copy())
@@ -354,6 +417,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", choices=MODELS, default=MODELS[0])
     parser.add_argument("--jpeg", action="store_true", help="JPEG quality 95 instead of PNG")
     parser.add_argument("--shadow", action="store_true")
+    parser.add_argument("--rotation", type=float, help="Manual rotation in degrees, positive counterclockwise (-45..45)")
+    parser.add_argument("--no-straighten", action="store_true", help="Keep the original orientation")
     parser.add_argument("--smooth-wrinkles", action="store_true")
     parser.add_argument("--wrinkle-plugin", help="Explicit module:factory implementing WrinkleEditor")
     parser.add_argument("--mask", type=Path, help="Reviewed keep mask (single image only)")
@@ -364,6 +429,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if not args.input.exists():
         parser.error("Input path does not exist")
+    if args.no_straighten and args.rotation is not None:
+        parser.error("Choose either --rotation or --no-straighten")
     if args.input.is_dir() and (args.mask or args.exclude_mask or args.perspective_corners):
         parser.error("Per-image masks/corners cannot be applied to an entire folder")
     editor = None
@@ -374,6 +441,8 @@ def main(argv: list[str] | None = None) -> int:
         editor = getattr(importlib.import_module(module), factory)()
     corners = tuple(zip(args.perspective_corners[::2], args.perspective_corners[1::2])) if args.perspective_corners else None
     opts = CleanupOptions(model=args.model, jpeg=args.jpeg, shadow=args.shadow,
+                          max_tilt=0 if args.no_straighten else 35,
+                          rotation_degrees=args.rotation,
                           mask_path=args.mask, exclude_mask_path=args.exclude_mask,
                           perspective_corners=corners, perspective_aspect=args.perspective_aspect,
                           smooth_wrinkles=args.smooth_wrinkles, wrinkle_editor=editor)

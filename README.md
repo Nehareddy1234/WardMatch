@@ -32,8 +32,12 @@ from the development server or static host; offline page reload/PWA caching is n
 
 The web app is published at <https://nehareddy1234.github.io/WardMatch/> by `.github/workflows/pages.yml` on every
 push to `main` (the repository must be public and Pages set to **GitHub Actions**). Open it in Chrome and press
-**Install**. Each device keeps its own closet. Background removal, enhancement and mannequin pictures need the photo
-service running on the same computer; without it, add photos with **Remove background** off.
+**Install**. Each device keeps its own closet.
+
+Photos work there without the Python service (`frontend/public/photo/`): the photo goes to the free Hugging Face demo for
+an ironed shop photo, and when that is off or its daily limit is used up, the background is removed on the device. The
+small models are downloaded once from Hugging Face and run with ONNX Runtime Web from jsDelivr. On `localhost` the Python
+service is used when it is running.
 
 ## No-key features
 

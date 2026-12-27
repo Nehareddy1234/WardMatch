@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useSettings } from '@/src/settings';
 import { api } from '@/src/api';
+import { onPhotoProgress, serviceless } from '@/src/device-photos';
 import { EnhancePanel } from '@/src/EnhancePanel';
 import { Txt, Button, Toggle, TextButton, IconButton, Chip, Field, Page, sentence, useLeave } from '@/src/ui';
 import { C, SP, CATEGORIES } from '@/src/theme';
@@ -52,6 +53,8 @@ export default function AddItem() {
   const [err, setErr] = useState('');
   const [autoAI, setAutoAI] = useState(true);
   useEffect(() => { api.getAutoAI().then(setAutoAI); }, []);
+  const [progress, setProgress] = useState('');
+  useEffect(() => onPhotoProgress(setProgress), []);
 
   const update = (idx: number, patch: Partial<Pending>) => setItems(prev => prev.map((p, i) => i === idx ? { ...p, ...patch } : p));
   // Runs once per cut-out, as soon as we know what the piece is.
@@ -60,13 +63,23 @@ export default function AddItem() {
     try {
       const result = await api.autoEnhance(it.b64, { category, tags: !it.category ? [it.guesses?.[category || ''] || ''].filter(Boolean) : (it.tags || '').split(',').map(t => t.trim()).filter(Boolean) }, await api.getAutoAI());
       return { ...it, b64: result.b64, beforeEnhance: it.b64, autoMade: result.made, autoDone: true, enhancedAs: category,
-        enhanceNote: result.reason && `Enhanced on your computer instead. ${result.reason}` };
+        enhanceNote: result.reason && `Brightened on this device instead. ${result.reason}` };
     } catch (e: any) { return { ...it, autoDone: true, enhancedAs: category, enhanceNote: `Not enhanced. ${e?.message || ''}`.trim() }; }
+  };
+  // AI shop photo straight from the camera picture, or null when it could not be made.
+  const shopPhoto = async (it: Pending): Promise<Pending | null> => {
+    const guess = await api.classifyPhoto(it.b64).catch(() => null);
+    const category = it.category || (guess && !guess.needs_review && guess.category) || undefined;
+    try {
+      const b64 = await api.reshapePhoto(it.b64, 'ghost', undefined, { category, tags: category ? [guess?.guesses?.[category] || ''].filter(Boolean) : [] });
+      return { ...it, b64, original: it.b64, beforeEnhance: it.b64, autoMade: 'redrawn', autoDone: true, enhancedAs: category, cleaned: true, classified: false, cleanupError: undefined };
+    } catch { return null; } // the usual steps follow, and say why if the AI is unavailable
   };
   const pickType = async (idx: number, next: Pending) => {
     update(idx, next);
     // Already enhanced as this type: keep it. As another type: start again from the cut-out.
-    if (!next.cleaned || (next.autoDone && next.enhancedAs === next.category)) return;
+    // A finished AI picture made without knowing the type is kept too.
+    if (!next.cleaned || (next.autoDone && (next.enhancedAs === next.category || !next.enhancedAs && next.autoMade === 'redrawn'))) return;
     if (next.autoDone && next.beforeEnhance) next = { ...next, b64: next.beforeEnhance };
     setEnhancing(true);
     update(idx, { status: 'processing' });
@@ -86,6 +99,11 @@ export default function AddItem() {
       const publish = () => { const snapshot = { ...next }; setItems(prev => prev.map((p, i) => i === position ? snapshot : p)); };
       publish();
       const notices: string[] = next.classified && next.note ? [next.note] : [];
+      // On a phone the background remover is slow, and the AI makes a white background anyway: try it first.
+      if (serviceless && cleanup && !next.cleaned && !alternate && !smooth && await api.getAutoAI()) {
+        const redrawn = await shopPhoto(next);
+        if (redrawn) { next = redrawn; publish(); }
+      }
       if ((cleanup && !next.cleaned) || alternate || smooth) {
         try {
           const source = next.original || next.b64;
@@ -95,7 +113,9 @@ export default function AddItem() {
           next = { ...next, original: source, beforeRetouch: smooth ? next.b64 : undefined, smoothed: smooth, cropped, cleanupModel: model, b64: clean, beforeEnhance: undefined, autoMade: undefined, autoDone: false, enhanceNote: undefined, cleaned: true, classified: false, cleanupError: undefined };
           notices.length = 0;
           publish();
-        } catch (error: any) { next.cleanupError = error.message || 'Cleanup failed; previous photo retained.'; }
+        } catch (error: any) {
+          next.cleanupError = error.message || 'Cleanup failed; previous photo retained.';
+        }
       }
       if (!next.classified && (!cleanup || next.cleaned)) {
         try {
@@ -239,14 +259,14 @@ export default function AddItem() {
       <View style={s.option}>
         <View style={{ flex: 1 }}>
           <Txt kind="strong">Remove background</Txt>
-          <Txt kind="small" color={C.muted}>Runs on your computer, free. The photo service must be running.</Txt>
+          <Txt kind="small" color={C.muted}>Runs on this device, free. The first photo downloads up to 70 MB once, so use Wi-Fi.</Txt>
         </View>
         <Toggle testID="add-item-cleanup-toggle" accessibilityLabel="Remove background" value={cleanup} onValueChange={setCleanup} disabled={busy} />
       </View>
       {cleanup && <View style={s.option}>
         <View style={{ flex: 1 }}>
           <Txt kind="strong">Enhance with AI</Txt>
-          <Txt kind="small" color={C.muted}>Runs by itself on every photo and makes an ironed shop photo. Sends the photo to a free public Hugging Face demo, and small details can change. When off, or when the free limit is used up, we enhance on your computer.</Txt>
+          <Txt kind="small" color={C.muted}>Runs by itself on every photo and makes an ironed shop photo. Sends the photo to a free public Hugging Face demo, and small details can change. When off, or when the free limit is used up, we only brighten the photo on this device.</Txt>
         </View>
         <Toggle testID="add-item-auto-ai-toggle" accessibilityLabel="Enhance with AI" value={autoAI} onValueChange={on => { setAutoAI(on); api.setAutoAI(on); }} disabled={locked} />
       </View>}
@@ -266,7 +286,7 @@ export default function AddItem() {
           <View key={idx} style={s.piece} testID={`add-item-thumb-${idx}`}>
             <View>
               <Image source={{ uri: photoUri(showBefore === idx && it.beforeEnhance ? it.beforeEnhance : it.b64) }} style={[s.photo, it.status === 'processing' && { opacity: 0.35 }]} resizeMode="contain" />
-              {it.status === 'processing' && <View style={s.over}><ActivityIndicator color={C.brand} size="large" /><Txt kind="strong">{it.cleaned && it.classified ? 'Enhancing, up to a minute' : it.cleaned || !cleanup ? 'Working on it' : 'Removing background'}</Txt></View>}
+              {it.status === 'processing' && <View style={s.over}><ActivityIndicator color={C.brand} size="large" /><Txt kind="strong" style={{ textAlign: 'center' }}>{progress || (it.cleaned && it.classified ? 'Enhancing, up to a minute' : it.cleaned || !cleanup ? 'Working on it' : serviceless && autoAI ? 'Making the shop photo, up to a minute' : 'Removing background')}</Txt></View>}
               {it.status === 'idle' && !busy && !enhancing && <View style={s.removeOne}><IconButton icon="x" label="Remove this photo" onPress={() => remove(idx)} testID={`add-item-remove-${idx}`} /></View>}
             </View>
             {done && <Txt kind="strong" color={C.success}>Saved to closet</Txt>}

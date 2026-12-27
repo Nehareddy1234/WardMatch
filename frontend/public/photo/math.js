@@ -1,0 +1,265 @@
+// Picture maths for the in-browser photo tools. No browser APIs here, so tests can load it in Node.
+// It mirrors backend/garment_cutout.py, photo_enhance.py, product_photo.py and clothing_classifier.py.
+// A picture is { data: RGBA bytes, width, height }; a mask is one byte or float per pixel.
+
+/** Separable box minimum: shrinks a 0/1 mask by r pixels. */
+export function erode(mask, w, h, r) {
+  const pass = (src, count, len, step, stride) => {
+    const out = new Uint8Array(src.length);
+    for (let c = 0; c < count; c++) {
+      let run = r; // outside the picture does not eat into the mask
+      const at = i => c * stride + i * step;
+      const back = new Int32Array(len);
+      for (let i = 0; i < len; i++) { run = src[at(i)] ? run + 1 : 0; back[i] = run; }
+      run = r;
+      for (let i = len - 1; i >= 0; i--) { run = src[at(i)] ? run + 1 : 0; out[at(i)] = run > r && back[i] > r ? 1 : 0; }
+    }
+    return out;
+  };
+  return pass(pass(mask, h, w, 1, w), w, h, w, 1);
+}
+const invert = m => m.map(v => v ? 0 : 1);
+export const dilate = (m, w, h, r) => invert(erode(invert(m), w, h, r));
+
+/** Close to a Gaussian: three box blurs. */
+export function blur(src, w, h, sigma) {
+  const r = Math.max(1, Math.round(sigma * .95));
+  const line = (a, b, count, len, step, stride) => {
+    for (let c = 0; c < count; c++) {
+      const o = c * stride; let sum = 0;
+      for (let i = -r; i <= r; i++) sum += a[o + Math.min(len - 1, Math.max(0, i)) * step];
+      for (let i = 0; i < len; i++) {
+        b[o + i * step] = sum / (2 * r + 1);
+        sum += a[o + Math.min(len - 1, i + r + 1) * step] - a[o + Math.max(0, i - r) * step];
+      }
+    }
+  };
+  let a = Float32Array.from(src), b = new Float32Array(src.length);
+  for (let n = 0; n < 3; n++) { line(a, b, h, w, 1, w); line(b, a, w, h, w, 1); }
+  return a;
+}
+
+/** Pixels where test(i) holds and that connect to the picture's border through others like them. */
+export function fromBorder(w, h, test) {
+  const seen = new Uint8Array(w * h), stack = [];
+  const push = i => { if (!seen[i] && test(i)) { seen[i] = 1; stack.push(i); } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (stack.length) {
+    const i = stack.pop(), x = i % w;
+    if (x) push(i - 1);
+    if (x < w - 1) push(i + 1);
+    if (i >= w) push(i - w);
+    if (i < w * (h - 1)) push(i + w);
+  }
+  return seen;
+}
+
+/** Drops specks, keeps every sizeable piece: a pair of shoes is two. */
+export function keepParts(alpha, w, h) {
+  const label = new Int32Array(w * h), sizes = [0], stack = [];
+  for (let s = 0; s < alpha.length; s++) {
+    if (label[s] || alpha[s] <= 40) continue;
+    const id = sizes.length; let size = 0;
+    label[s] = id; stack.push(s);
+    while (stack.length) {
+      const i = stack.pop(), x = i % w; size++;
+      for (let dy = -w; dy <= w; dy += w) for (let dx = -1; dx <= 1; dx++) {
+        const j = i + dy + dx;
+        if (j < 0 || j >= alpha.length || (dx < 0 && !x) || (dx > 0 && x === w - 1) || label[j] || alpha[j] <= 40) continue;
+        label[j] = id; stack.push(j);
+      }
+    }
+    sizes.push(size);
+  }
+  const least = .15 * sizes.reduce((a, b) => Math.max(a, b), 0);
+  return alpha.map((a, i) => label[i] && sizes[label[i]] >= least ? a : 0);
+}
+
+/** Smallest box around everything visible, or null when there is nothing. */
+export function bounds(alpha, w, h) {
+  let l = w, t = h, r = -1, b = -1, n = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (alpha[y * w + x] > 40) {
+    n++; if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y;
+  }
+  return n < .01 * w * h ? null : { left: l, top: t, width: r - l + 1, height: b - t + 1 };
+}
+
+const quantile = (values, q) => {
+  if (!values.length) return 0;
+  const s = Float64Array.from(values).sort(), p = (s.length - 1) * q, i = Math.floor(p);
+  return s[i] + ((s[i + 1] ?? s[i]) - s[i]) * (p - i);
+};
+
+/** Proportions as fractions of the trimmed picture's width, used to place it on the mannequin. */
+export function measure(mask, w, h) {
+  const centers = [];
+  for (let y = Math.floor(h * .2); y <= Math.min(h - 1, Math.floor(h * .85)); y++) {
+    let a = -1, b = -1;
+    for (let x = 0; x < w; x++) if (mask[y * w + x]) { if (a < 0) a = x; b = x; }
+    if (a >= 0) centers.push((a + b) / 2);
+  }
+  const axis = Math.min(w - 1, Math.max(0, Math.round(centers.length ? quantile(centers, .5) : w / 2)));
+  const run = y => {
+    if (!mask[y * w + axis]) return 0;
+    let a = axis, b = axis;
+    while (a > 0 && mask[y * w + a - 1]) a--;
+    while (b < w - 1 && mask[y * w + b + 1]) b++;
+    return b - a + 1;
+  };
+  const width = (from, to, q) => {
+    const found = [];
+    for (let y = Math.floor(h * from); y < Math.max(Math.floor(h * from) + 1, Math.floor(h * to)); y++) { const n = run(y); if (n) found.push(n); }
+    return found.length ? quantile(found, q) / w : 1;
+  };
+  let a = -1, b = -1;
+  for (let x = 0; x < w; x++) for (let y = Math.floor(h * .02); y < Math.max(Math.floor(h * .02) + 1, Math.floor(h * .08)); y++)
+    if (mask[y * w + x]) { if (a < 0) a = x; b = x; break; }
+  return { ratio: w / h, axis: axis / w, body: width(.35, .8, .25), bodice: width(.15, .5, .1),
+    waist: a >= 0 ? (b - a + 1) / w : 1, waist_axis: a >= 0 ? (a + b) / 2 / w : .5 };
+}
+
+/** Colours for soft edge pixels, borrowed from the solid cloth beside them. */
+function borrowEdges(data, w, h, solid, replace, sigma) {
+  const weight = blur(solid, w, h, sigma);
+  for (let c = 0; c < 3; c++) {
+    const sum = blur(Float32Array.from(solid, (s, i) => s ? data[i * 4 + c] : 0), w, h, sigma);
+    for (let i = 0; i < solid.length; i++) if (replace(i) && weight[i] > .01) data[i * 4 + c] = sum[i] / weight[i];
+  }
+}
+
+/** Uses the model's mask (0..1). Changes the picture in place. */
+export function applyMask(pic, mask) {
+  const { data, width: w, height: h } = pic;
+  const alpha = Float32Array.from(mask, m => Math.min(1, Math.max(0, (m - .1) / .8)));
+  borrowEdges(data, w, h, Uint8Array.from(alpha, a => a > .98 ? 1 : 0), i => alpha[i] < .98, 3);
+  const kept = keepParts(Uint8Array.from(alpha, a => Math.round(a * 255)), w, h);
+  for (let i = 0; i < kept.length; i++) data[i * 4 + 3] = kept[i];
+  return pic;
+}
+
+/** Fast cutout for a picture already on white. False when white or pale cloth makes the edge a guess. */
+export function cutFromWhite(pic) {
+  const { data, width: w, height: h } = pic, n = w * h;
+  const low = i => Math.min(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]);
+  const chroma = i => Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]) - low(i);
+  let edge = 0, white = 0;
+  for (let i = 0; i < n; i++) { const x = i % w; if (i < 3 * w || i >= n - 3 * w || x < 3 || x >= w - 3) { edge++; if (low(i) > 245) white++; } }
+  if (white / edge < .98) return false;
+  const back = fromBorder(w, h, i => low(i) > 246 || (low(i) > 190 && chroma(i) < 9));
+  const cloth = dilate(erode(invert(back), w, h, 1), w, h, 1);
+  const inside = erode(cloth, w, h, 2), deep = erode(cloth, w, h, 7);
+  let rim = 0, clear = 0;
+  for (let i = 0; i < n; i++) if (inside[i] && !deep[i]) { rim++; if (low(i) < 190 || chroma(i) > 14) clear++; }
+  if (rim < 200 || clear / rim < .85) return false;
+  const alpha = blur(erode(cloth, w, h, 1), w, h, .8);
+  borrowEdges(data, w, h, inside, i => !inside[i], 2);
+  const kept = keepParts(Uint8Array.from(alpha, a => Math.round(a * 255)), w, h);
+  for (let i = 0; i < n; i++) data[i * 4 + 3] = kept[i];
+  return true;
+}
+
+/** AI pictures often come back on off-white, which shows as a box in the closet. */
+export function whitenBackdrop({ data, width: w, height: h }) {
+  const edge = [[], [], []];
+  for (let i = 0; i < w * h; i++) { const x = i % w; if (i < 8 * w || i >= (h - 8) * w || x < 8 || x >= w - 8) for (let c = 0; c < 3; c++) edge[c].push(data[i * 4 + c]); }
+  const tone = edge.map(e => quantile(e, .2)), least = Math.min(...tone);
+  if (least < 215 || least >= 254) return;
+  for (let i = 0; i < data.length; i++) if (i % 4 < 3) data[i] = Math.min(255, data[i] * 255 / tone[i % 4] + .5);
+}
+
+const linear = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+const f = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116, g = t => t > .206893 ? t ** 3 : (t - 16 / 116) / 7.787;
+const LINEAR = Float32Array.from({ length: 256 }, (_, i) => linear(i));
+function toLab(r, gr, b) {
+  r = LINEAR[r]; gr = LINEAR[gr]; b = LINEAR[b];
+  const x = f((.412453 * r + .35758 * gr + .180423 * b) / .950456), y = f(.212671 * r + .71516 * gr + .072169 * b), z = f((.019334 * r + .119193 * gr + .950227 * b) / 1.088754);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+function toRgb(L, a, b) {
+  const y = (L + 16) / 116, X = g(y + a / 500) * .950456, Y = g(y), Z = g(y - b / 200) * 1.088754;
+  return [3.240479 * X - 1.53715 * Y - .498535 * Z, -.969256 * X + 1.875991 * Y + .041556 * Z, .055648 * X - .204043 * Y + 1.057311 * Z]
+    .map(v => 255 * (v <= .0031308 ? 12.92 * Math.max(0, v) : 1.055 * v ** (1 / 2.4) - .055));
+}
+const garment = ({ data, width: w, height: h }) => invert(fromBorder(w, h, i => Math.min(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]) > 236));
+function middleColor({ data, width: w, height: h }, cloth) {
+  const inside = erode(cloth, w, h, 3), found = [[], [], []];
+  for (let i = 0; i < inside.length; i += 3) if (inside[i]) toLab(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]).forEach((v, c) => found[c].push(v));
+  return found[0].length < 170 ? null : found.map(v => quantile(v, .5));
+}
+
+/** Pulls the AI picture's colour back towards the real piece, by a bounded amount. */
+export function matchColors(result, source) {
+  const cloth = garment(result), piece = garment(source);
+  // A photo still showing its room has no backdrop to tell the piece apart from.
+  if (piece.reduce((n, v) => n + v, 0) > .95 * piece.length) return;
+  const now = middleColor(result, cloth), real = middleColor(source, piece);
+  if (!now || !real) return;
+  const shift = real.map((v, c) => Math.max(c ? -14 : -8, Math.min(c ? 14 : 8, v - now[c])));
+  const { data, width: w, height: h } = result, weight = blur(cloth, w, h, 1.5);
+  for (let i = 0; i < cloth.length; i++) if (cloth[i]) {
+    const lab = toLab(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]);
+    toRgb(...lab.map((v, c) => v + shift[c] * weight[i])).forEach((v, c) => { data[i * 4 + c] = v; });
+  }
+}
+
+/** Lifts a dim photo of a piece on white; colours keep their balance. */
+export function brighten(pic) {
+  const { data } = pic, cloth = garment(pic), light = [];
+  for (let i = 0; i < cloth.length; i += 5) if (cloth[i]) light.push(Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]));
+  if (light.length < 100) return;
+  const gain = Math.min(1.25, Math.max(1, 225 / Math.max(1, quantile(light, .95))));
+  // A dark piece is meant to be dark: lift it only a little.
+  const lift = 1 + (gain - 1) * Math.min(1, quantile(light, .5) / 130);
+  for (let i = 0; i < cloth.length; i++) if (cloth[i]) for (let c = 0; c < 3; c++) data[i * 4 + c] = Math.min(255, data[i * 4 + c] * lift);
+}
+
+/** Names the main colour. Expects a small picture on white. */
+export function colorName({ data }) {
+  const bins = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    if (Math.min(data[i], data[i + 1], data[i + 2]) >= 242) continue;
+    const key = (data[i] >> 5) * 64 + (data[i + 1] >> 5) * 8 + (data[i + 2] >> 5);
+    if (!bins.has(key)) bins.set(key, []);
+    bins.get(key).push(i);
+  }
+  if (!bins.size) return 'white';
+  const top = [...bins.values()].reduce((a, b) => b.length > a.length ? b : a);
+  const [r, gr, b] = [0, 1, 2].map(c => quantile(top.map(i => data[i + c]), .5) / 255);
+  const v = Math.max(r, gr, b), d = v - Math.min(r, gr, b), s = v ? d / v : 0;
+  const hue = !d ? 0 : 60 * (v === r ? ((gr - b) / d + 6) % 6 : v === gr ? (b - r) / d + 2 : (r - gr) / d + 4);
+  if (v < .18) return 'black';
+  if (s < .07) return v > .88 ? 'white' : 'gray';
+  if (hue >= 25 && hue < 65 && s < .3 && v > .75) return 'cream';
+  if (hue < 15 || hue >= 335) return v > .7 && s < .55 ? 'pink' : 'red';
+  if (hue >= 32 && hue < 60 && s > .5 && v > .45 && v < .8) return 'mustard';
+  if (hue < 45) return v < .65 ? 'brown' : 'orange';
+  if (hue < 70) return 'yellow';
+  if (hue < 165) return 'green';
+  if (hue < 195) return 'teal';
+  if (hue < 255) return v < .5 ? 'navy blue' : s < .35 ? 'light blue' : 'blue';
+  return hue < 315 ? 'purple' : 'pink';
+}
+
+/** Turns label scores into the app's suggestion. labels: [category, name][] */
+export function rank(scores, labels) {
+  const categories = [...new Set(labels.map(l => l[0]))];
+  const best = c => labels.reduce((m, l, i) => l[0] === c && (m < 0 || scores[i] > scores[m]) ? i : m, -1);
+  const peak = categories.map(c => scores[best(c)]), max = Math.max(...peak);
+  const e = peak.map(v => Math.exp(v - max)), sum = e.reduce((a, b) => a + b, 0), p = e.map(v => v / sum);
+  const order = categories.map((_, i) => i).sort((a, b) => p[b] - p[a]);
+  const top = categories[order[0]], known = top !== 'unknown';
+  return {
+    category: known ? top : null, tags: known ? [labels[best(top)][1]] : [], needs_bottom: top === 'tops' || top === 'outerwear',
+    confidence: p[order[0]], needs_review: !known || p[order[0]] < .45 || p[order[0]] - p[order[1]] < .15,
+    guesses: Object.fromEntries(categories.filter(c => c !== 'unknown').map(c => [c, labels[best(c)][1]])),
+    scores: Object.fromEntries(categories.map((c, i) => [c, p[i]])),
+  };
+}
+const family = c => ['tops', 'dresses', 'outerwear'].includes(c) ? 'upper' : c;
+/** True when an AI picture clearly shows another kind of garment. */
+export function isDifferent(scores, expected) {
+  let same = 0, other = 0;
+  for (const [c, p] of Object.entries(scores)) if (family(c) === family(expected)) same += p; else if (c !== 'unknown') other = Math.max(other, p);
+  return other > .4 && same < .3;
+}

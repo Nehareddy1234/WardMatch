@@ -1,0 +1,646 @@
+[
+ {
+  "look": "flat",
+  "category": null,
+  "tags": [],
+  "prompt": "Iron this garment: remove all wrinkles and let it hang straight and even, sleeves, if it has any, relaxed at the sides, as a clean online-shop photo, front view. It must stay the same garment. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": null,
+  "tags": [],
+  "prompt": "Iron this garment: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, sleeves, if it has any, hanging straight, no hands or hanger. It must stay the same garment. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": null,
+  "tags": [],
+  "prompt": "Iron this garment: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same garment. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": null,
+  "tags": [],
+  "prompt": "Make it longer. Keep everything else about this garment exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": null,
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this garment: remove all wrinkles and let it hang straight and even, sleeves, if it has any, relaxed at the sides, as a clean online-shop photo, front view. It must stay the same garment. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": null,
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this garment: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, sleeves, if it has any, hanging straight, no hands or hanger. It must stay the same garment. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": null,
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this garment: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same garment. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": null,
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Make it longer. Keep everything else about this garment exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": null,
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this garment: remove all wrinkles and let it hang straight and even, sleeves, if it has any, relaxed at the sides, as a clean online-shop photo, front view. It must stay the same garment. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": null,
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this garment: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, sleeves, if it has any, hanging straight, no hands or hanger. It must stay the same garment. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": null,
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this garment: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same garment. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": null,
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Make it longer. Keep everything else about this garment exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "tops",
+  "tags": [],
+  "prompt": "Iron this top: remove all wrinkles and let it hang straight and even, existing sleeves relaxed at the sides, as a clean online-shop photo, front view. It must stay the same top. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "tops",
+  "tags": [],
+  "prompt": "Iron this top: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, existing sleeves hanging straight, no hands or hanger. It must stay the same top. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "tops",
+  "tags": [],
+  "prompt": "Iron this top: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same top. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "tops",
+  "tags": [],
+  "prompt": "Make it longer. Keep everything else about this top exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "tops",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this kurti: remove all wrinkles and let it hang straight and even, existing sleeves relaxed at the sides, as a clean online-shop photo, front view. It must stay the same kurti. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "tops",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this kurti: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, existing sleeves hanging straight, no hands or hanger. It must stay the same kurti. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "tops",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this kurti: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same kurti. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "tops",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Make it longer. Keep everything else about this kurti exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "tops",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this top: remove all wrinkles and let it hang straight and even, existing sleeves relaxed at the sides, as a clean online-shop photo, front view. It must stay the same top. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "tops",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this top: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, existing sleeves hanging straight, no hands or hanger. It must stay the same top. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "tops",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this top: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same top. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "tops",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Make it longer. Keep everything else about this top exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "bottoms",
+  "tags": [],
+  "prompt": "Iron this pair of bottoms: remove all wrinkles and let it hang straight and even, waistband level at the top, as a clean online-shop photo, front view. It must stay the same pair of bottoms. Remove any hanger. Do not add sleeves, a neckline, a collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "bottoms",
+  "tags": [],
+  "prompt": "Iron this pair of bottoms: remove all wrinkles and show it hanging straight down as if held by its waistband, front view, no hands or hanger. It must stay the same pair of bottoms. Remove any hanger. Do not add sleeves, a neckline, a collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "bottoms",
+  "tags": [],
+  "prompt": "Iron this pair of bottoms: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, waistband level at the top, no mannequin, legs or skin visible. It must stay the same pair of bottoms. Remove any hanger. Do not add sleeves, a neckline, a collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "bottoms",
+  "tags": [],
+  "prompt": "Make it longer. Keep everything else about this pair of bottoms exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "bottoms",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this pair of bottoms: remove all wrinkles and let it hang straight and even, waistband level at the top, as a clean online-shop photo, front view. It must stay the same pair of bottoms. Remove any hanger. Do not add sleeves, a neckline, a collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "bottoms",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this pair of bottoms: remove all wrinkles and show it hanging straight down as if held by its waistband, front view, no hands or hanger. It must stay the same pair of bottoms. Remove any hanger. Do not add sleeves, a neckline, a collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "bottoms",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this pair of bottoms: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, waistband level at the top, no mannequin, legs or skin visible. It must stay the same pair of bottoms. Remove any hanger. Do not add sleeves, a neckline, a collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "bottoms",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Make it longer. Keep everything else about this pair of bottoms exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "bottoms",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this skirt: remove all wrinkles and let it hang straight and even, waistband level at the top, as a clean online-shop photo, front view. It must stay the same skirt. Remove any hanger. Do not add sleeves, a neckline, a collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "bottoms",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this skirt: remove all wrinkles and show it hanging straight down as if held by its waistband, front view, no hands or hanger. It must stay the same skirt. Remove any hanger. Do not add sleeves, a neckline, a collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "bottoms",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this skirt: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, waistband level at the top, no mannequin, legs or skin visible. It must stay the same skirt. Remove any hanger. Do not add sleeves, a neckline, a collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "bottoms",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Make it longer. Keep everything else about this skirt exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "dresses",
+  "tags": [],
+  "prompt": "Iron this dress: remove all wrinkles and let it hang straight and even, existing sleeves relaxed at the sides, as a clean online-shop photo, front view. It must stay the same dress. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "dresses",
+  "tags": [],
+  "prompt": "Iron this dress: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, existing sleeves hanging straight, no hands or hanger. It must stay the same dress. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "dresses",
+  "tags": [],
+  "prompt": "Iron this dress: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same dress. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "dresses",
+  "tags": [],
+  "prompt": "Make it longer. Keep everything else about this dress exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "dresses",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this dress: remove all wrinkles and let it hang straight and even, existing sleeves relaxed at the sides, as a clean online-shop photo, front view. It must stay the same dress. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "dresses",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this dress: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, existing sleeves hanging straight, no hands or hanger. It must stay the same dress. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "dresses",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this dress: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same dress. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "dresses",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Make it longer. Keep everything else about this dress exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "dresses",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this dress: remove all wrinkles and let it hang straight and even, existing sleeves relaxed at the sides, as a clean online-shop photo, front view. It must stay the same dress. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "dresses",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this dress: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, existing sleeves hanging straight, no hands or hanger. It must stay the same dress. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "dresses",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this dress: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same dress. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "dresses",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Make it longer. Keep everything else about this dress exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "outerwear",
+  "tags": [],
+  "prompt": "Iron this jacket: remove all wrinkles and let it hang straight and even, existing sleeves relaxed at the sides, as a clean online-shop photo, front view. It must stay the same jacket. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "outerwear",
+  "tags": [],
+  "prompt": "Iron this jacket: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, existing sleeves hanging straight, no hands or hanger. It must stay the same jacket. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "outerwear",
+  "tags": [],
+  "prompt": "Iron this jacket: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same jacket. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "outerwear",
+  "tags": [],
+  "prompt": "Make it longer. Keep everything else about this jacket exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "outerwear",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this jacket: remove all wrinkles and let it hang straight and even, existing sleeves relaxed at the sides, as a clean online-shop photo, front view. It must stay the same jacket. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "outerwear",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this jacket: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, existing sleeves hanging straight, no hands or hanger. It must stay the same jacket. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "outerwear",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Iron this jacket: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same jacket. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "outerwear",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Make it longer. Keep everything else about this jacket exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "outerwear",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this jacket: remove all wrinkles and let it hang straight and even, existing sleeves relaxed at the sides, as a clean online-shop photo, front view. It must stay the same jacket. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "outerwear",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this jacket: remove all wrinkles and show it hanging straight down as if held by its shoulders, front view, existing sleeves hanging straight, no hands or hanger. It must stay the same jacket. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "outerwear",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Iron this jacket: remove all wrinkles and show it as if worn by an invisible person: upright, symmetrical, filled out in a natural 3D shape with soft folds, like a fashion shop's product photo, front view, no mannequin, neck, arms or skin visible. It must stay the same jacket. Remove any hanger. Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "outerwear",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Make it longer. Keep everything else about this jacket exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "shoes",
+  "tags": [],
+  "prompt": "Clean product photo of this exact pair of shoes, neatly arranged, front view. Keep it the same pair of shoes with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "shoes",
+  "tags": [],
+  "prompt": "Clean product photo of this exact pair of shoes, neatly arranged, front view. Keep it the same pair of shoes with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "shoes",
+  "tags": [],
+  "prompt": "Clean product photo of this exact pair of shoes, neatly arranged, front view. Keep it the same pair of shoes with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "shoes",
+  "tags": [],
+  "prompt": "Make it longer. Keep everything else about this pair of shoes exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "shoes",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Clean product photo of this exact pair of shoes, neatly arranged, front view. Keep it the same pair of shoes with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "shoes",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Clean product photo of this exact pair of shoes, neatly arranged, front view. Keep it the same pair of shoes with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "shoes",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Clean product photo of this exact pair of shoes, neatly arranged, front view. Keep it the same pair of shoes with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "shoes",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Make it longer. Keep everything else about this pair of shoes exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "shoes",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Clean product photo of this exact pair of shoes, neatly arranged, front view. Keep it the same pair of shoes with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "shoes",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Clean product photo of this exact pair of shoes, neatly arranged, front view. Keep it the same pair of shoes with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "shoes",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Clean product photo of this exact pair of shoes, neatly arranged, front view. Keep it the same pair of shoes with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "shoes",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Make it longer. Keep everything else about this pair of shoes exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "accessories",
+  "tags": [],
+  "prompt": "Clean product photo of this exact accessory, neatly arranged, front view. Keep it the same accessory with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "accessories",
+  "tags": [],
+  "prompt": "Clean product photo of this exact accessory, neatly arranged, front view. Keep it the same accessory with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "accessories",
+  "tags": [],
+  "prompt": "Clean product photo of this exact accessory, neatly arranged, front view. Keep it the same accessory with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "accessories",
+  "tags": [],
+  "prompt": "Make it longer. Keep everything else about this accessory exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "accessories",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Clean product photo of this exact accessory, neatly arranged, front view. Keep it the same accessory with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "accessories",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Clean product photo of this exact accessory, neatly arranged, front view. Keep it the same accessory with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "accessories",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Clean product photo of this exact accessory, neatly arranged, front view. Keep it the same accessory with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "accessories",
+  "tags": [
+   "embroidered Indian kurti"
+  ],
+  "prompt": "Make it longer. Keep everything else about this accessory exactly the same. Plain white background."
+ },
+ {
+  "look": "flat",
+  "category": "accessories",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Clean product photo of this exact accessory, neatly arranged, front view. Keep it the same accessory with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "held",
+  "category": "accessories",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Clean product photo of this exact accessory, neatly arranged, front view. Keep it the same accessory with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "look": "ghost",
+  "category": "accessories",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Clean product photo of this exact accessory, neatly arranged, front view. Keep it the same accessory with the same shape, colour, material and details. Plain white background."
+ },
+ {
+  "instruction": " Make it longer. ",
+  "category": "accessories",
+  "tags": [
+   "skirt",
+   "casual"
+  ],
+  "prompt": "Make it longer. Keep everything else about this accessory exactly the same. Plain white background."
+ }
+]

@@ -9,6 +9,7 @@ function load(relative, mocks = {}) {
   new Function('require', 'module', 'exports', code)(name => { if (name in mocks) return mocks[name]; throw new Error('Unexpected import: ' + name); }, module, module.exports);
   return module.exports;
 }
+const noTools = { './device-photos': { devicePhotos: null, serviceless: false }, './photo-prompts': load('src/photo-prompts.ts') };
 const { matchOutfit, localAdvice, improveOutfit } = load('src/local-stylist.ts', { './style-looks': load('src/style-looks.ts') });
 const item = (id, category, tags = [], extra = {}) => ({ id, category, tags, color: 'navy', needs_bottom: category === 'tops', image_path: 'data:image/jpeg;base64,abc', created_at: '', ...extra });
 
@@ -50,7 +51,7 @@ test('manual add, outfit generation, chat and style guide need no network', asyn
   const oldFetch = global.fetch;
   global.fetch = async () => { networkCalls++; throw new Error('Network forbidden'); };
   const db = { listWardrobe: async () => wardrobe, listOutfits: async () => [], addOutfit: async o => ({ ...o, id: 'look', created_at: '' }), addWardrobe: async i => i, addChat: async c => c };
-  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => null, setItem: async () => true } }, './utils/local-db': { localDb: db, saveImage: async b => 'data:image/jpeg;base64,' + b } });
+  const { api } = load('src/api.ts', { ...noTools, './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => null, setItem: async () => true } }, './utils/local-db': { localDb: db, saveImage: async b => 'data:image/jpeg;base64,' + b } });
   try {
     const added = await api.addWardrobe('abc', { category: 'tops', color: 'blue', tags: [], needs_bottom: true });
     assert.equal(added.category, 'tops');
@@ -72,7 +73,7 @@ test('try-on preserves hydrated pieces and sends all six garments', async () => 
     assert.equal(JSON.parse(options.body).items.length, 6);
     return { ok: true, json: async () => ({ tryon_b64: 'render' }) };
   };
-  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => 'test-key' } }, './utils/local-db': { localDb: { getOutfit: async () => stored, getItem: async id => pieces.find(i => i.id === id), updateOutfitTryon: async () => {} }, saveImage: async () => 'render-path' } });
+  const { api } = load('src/api.ts', { ...noTools, './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => 'test-key' } }, './utils/local-db': { localDb: { getOutfit: async () => stored, getItem: async id => pieces.find(i => i.id === id), updateOutfitTryon: async () => {} }, saveImage: async () => 'render-path' } });
   try {
     const result = await api.tryOn('look');
     assert.equal(result.items.length, 6);
@@ -89,7 +90,7 @@ test('cleanup and clothing classification work without reading an AI key', async
     if (url.endsWith('/cleanup')) assert.equal(JSON.parse(options.body).model, calls.length === 1 ? 'birefnet-general-lite' : 'isnet-general-use');
     return { ok: true, json: async () => url.endsWith('/cleanup') ? { image_b64: 'clean-png' } : { category: 'outerwear', color: 'teal', tags: ['jacket'], needs_review: false } };
   };
-  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => { throw new Error('Must not read key'); } } }, './utils/local-db': {} });
+  const { api } = load('src/api.ts', { ...noTools, './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => { throw new Error('Must not read key'); } } }, './utils/local-db': {} });
   try {
     assert.equal(await api.cleanProductPhoto('raw'), 'clean-png');
     assert.equal((await api.classifyPhoto('clean-png')).category, 'outerwear');
@@ -102,7 +103,7 @@ test('online tagging cannot replace an already reviewed cleanup preview', async 
   const oldFetch = global.fetch;
   global.fetch = async () => ({ ok: true, json: async () => ({ image_b64: 'different-image', category: 'tops', color: 'blue', tags: [] }) });
   let saved;
-  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => 'test-key' } }, './utils/local-db': { localDb: { addWardrobe: async i => i }, saveImage: async image => { saved = image; return 'saved'; } } });
+  const { api } = load('src/api.ts', { ...noTools, './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => 'test-key' } }, './utils/local-db': { localDb: { addWardrobe: async i => i }, saveImage: async image => { saved = image; return 'saved'; } } });
   try {
     await api.addWardrobe('reviewed-clean-png', undefined, false, true);
     assert.equal(saved, 'reviewed-clean-png');
@@ -185,4 +186,21 @@ test('shop photos are shown without replacing the real one', () => {
   assert.equal(shownPhoto({ image_path: 'real', cutout_path: 'cut', cutout_fit: { ironed: false } }), 'real');
   assert.equal(shownPhoto({ image_path: 'real', cutout_path: 'shop', cutout_fit: { ironed: true } }), 'shop');
   assert.equal(shownPhoto({ image_path: 'real', cutout_path: null, cutout_fit: null }), 'real');
+});
+test('photos are handled on the device when there is no photo service', async () => {
+  const jobs = [], realFetch = global.fetch;
+  const make = serviceless => load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: {} }, './utils/local-db': {},
+    './photo-prompts': load('src/photo-prompts.ts'),
+    './device-photos': { serviceless, devicePhotos: async (job, input) => { jobs.push([job, input]); return { image_b64: 'made-' + job, category: 'tops' }; } } }).api;
+  try {
+    global.fetch = async () => { throw new Error('Must not be tried'); };
+    assert.equal(await make(true).cleanProductPhoto('p'), 'made-clean');
+    global.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    assert.equal(await make(false).reshapePhoto('p', 'ghost', undefined, { category: 'bottoms', tags: ['skirt'] }), 'made-redraw');
+    assert.match(jobs[1][1].prompt, /Iron this skirt/);
+    // A running service that reports a problem is believed, not bypassed.
+    global.fetch = async () => ({ ok: false, status: 422, text: async () => '{"detail":"No garment found"}' });
+    await assert.rejects(make(false).cleanProductPhoto('p'), /No garment found/);
+    assert.equal(jobs.length, 2);
+  } finally { global.fetch = realFetch; }
 });

@@ -3,6 +3,8 @@ import { wearCounts } from './wear';
 import type { Fit } from './mannequin-fit';
 export type { OutfitTip, Weather, MatchOptions } from './local-stylist';
 import { Platform } from 'react-native';
+import { devicePhotos, serviceless } from './device-photos';
+import { lookPrompt, refinePrompt } from './photo-prompts';
 import * as FileSystem from 'expo-file-system/legacy';
 import { storage } from './utils/storage';
 import { localDb, saveImage, WardrobeItem, Outfit, ChatMessage, ColorAnalysis } from './utils/local-db';
@@ -62,6 +64,25 @@ async function timedFetch(url: string, options: RequestInit, milliseconds = 3000
   try { return await fetch(url, { ...options, signal: controller.signal }); }
   finally { clearTimeout(timer); }
 }
+
+/**
+ * Photo work goes to the Python service when it is there, otherwise to the tools built into the web app.
+ * `onDevice` is used when the service cannot be reached.
+ */
+async function photoService<T>(path: string, body: object, onDevice: (() => Promise<T>) | null | false, unreachable: string): Promise<T> {
+  if (serviceless && onDevice) return onDevice();
+  let response: Response;
+  try {
+    response = await timedFetch(`${BASE}/api/photos/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch (e: any) {
+    // A timeout means the service is there but slow; only a missing service is replaced.
+    if (onDevice && e?.name !== 'AbortError') return onDevice();
+    throw new Error(unreachable);
+  }
+  if (!response.ok) throw await extractError(response);
+  return response.json();
+}
+const NO_SERVICE = 'Cannot reach the local photo service. Start the Python backend.';
 
 async function callAI<T>(path: string, body: any): Promise<T> {
   const key = await storage.secureGet(SECURE_KEY, null);
@@ -123,14 +144,7 @@ async function hydrateOutfit(o: Outfit): Promise<Outfit> {
 const cutting = new Map<string, Promise<{ uri: string; fit: Fit }>>();
 
 async function storeCutout(item: WardrobeItem, image_b64: string, enhance: boolean, ironed: boolean): Promise<{ uri: string; fit: Fit }> {
-  let response: Response;
-  try {
-    response = await timedFetch(`${BASE}/api/photos/cutout`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64, enhance }),
-    });
-  } catch { throw new Error('Cannot reach the local photo service. Start the Python backend.'); }
-  if (!response.ok) throw await extractError(response);
-  const made: { image_b64: string; fit: Fit } = await response.json();
+  const made = await photoService<{ image_b64: string; fit: Fit }>('cutout', { image_b64, enhance }, devicePhotos && (() => devicePhotos!('cutout', { image: image_b64, enhance })), NO_SERVICE);
   const uri = await saveImage(made.image_b64, 'cutout');
   const fit = { ...made.fit, ironed };
   // The photo may have been replaced while this was running.
@@ -151,21 +165,17 @@ export const api = {
 
   // Opt-in: the backend sends the photo to a free Hugging Face demo, or Gemini if configured.
   reshapeStatus: async (): Promise<{ configured: boolean; paid: boolean; provider?: string }> => {
-    try { const r = await timedFetch(`${BASE}/api/photos/reshape/status`, {}); return r.ok ? await r.json() : { configured: false, paid: false }; }
-    catch { return { configured: false, paid: false }; }
+    const none = { configured: !!devicePhotos, paid: false, provider: 'huggingface' };
+    if (serviceless) return none;
+    try { const r = await timedFetch(`${BASE}/api/photos/reshape/status`, {}); return r.ok ? await r.json() : none; }
+    catch { return none; }
   },
   reshapePhoto: async (image_b64: string, look: 'flat' | 'held' | 'ghost', instruction?: string, piece: { category?: string; tags?: string[] } = {}): Promise<string> => {
-    let response: Response;
-    try {
-      response = await timedFetch(`${BASE}/api/photos/reshape`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image_b64, look, instruction, category: piece.category || undefined, tags: (piece.tags || []).slice(0, 30) }),
-      });
-    } catch {
-      throw new Error('Cannot reach the backend, or the photo service took too long. Try again.');
-    }
-    if (!response.ok) throw await extractError(response);
-    const result = await response.json();
+    const tags = (piece.tags || []).slice(0, 30), category = piece.category || undefined;
+    const result = await photoService<{ image_b64: string; different_garment?: boolean }>('reshape', { image_b64, look, instruction, category, tags },
+      devicePhotos && (() => devicePhotos!('redraw', { image: image_b64, category, refining: !!instruction,
+        prompt: instruction ? refinePrompt(instruction, category, tags) : lookPrompt(look, category, tags) })),
+      'Cannot reach the backend, or the photo service took too long. Try again.');
     if (result.different_garment) throw new Error('The AI turned this into a different piece, so we kept your photo. Check the type is right, then try again.');
     return result.image_b64;
   },
@@ -187,37 +197,16 @@ export const api = {
 
   // Offline: softens creases on the real photo, nothing is redrawn.
   enhancePhoto: async (image_b64: string): Promise<string> => {
-    let response: Response;
-    try {
-      response = await timedFetch(`${BASE}/api/photos/enhance`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64 }),
-      });
-    } catch { throw new Error('Cannot reach the local photo service. Start the Python backend.'); }
-    if (!response.ok) throw await extractError(response);
-    return (await response.json()).image_b64;
+    return (await photoService('enhance', { image_b64 }, devicePhotos && (() => devicePhotos!('enhance', { image: image_b64 })), NO_SERVICE)).image_b64;
   },
 
   // Offline exposure and sharpness repair on the local backend.
   fixLighting: async (image_b64: string): Promise<string> => {
-    let response: Response;
-    try {
-      response = await timedFetch(`${BASE}/api/photos/fix-lighting`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64 }),
-      });
-    } catch { throw new Error('Cannot reach the local photo service. Start the Python backend.'); }
-    if (!response.ok) throw await extractError(response);
-    return (await response.json()).image_b64;
+    return (await photoService('fix-lighting', { image_b64 }, devicePhotos && (() => devicePhotos!('enhance', { image: image_b64 })), NO_SERVICE)).image_b64;
   },
   /** Turns a finished photo; positive is clockwise. */
   rotatePhoto: async (image_b64: string, degrees: number): Promise<string> => {
-    let response: Response;
-    try {
-      response = await timedFetch(`${BASE}/api/photos/rotate`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64, degrees }),
-      });
-    } catch { throw new Error('Cannot reach the local photo service. Start the Python backend.'); }
-    if (!response.ok) throw await extractError(response);
-    return (await response.json()).image_b64;
+    return (await photoService('rotate', { image_b64, degrees }, devicePhotos && (() => devicePhotos!('rotate', { image: image_b64, degrees })), NO_SERVICE)).image_b64;
   },
   itemPhoto: async (item: WardrobeItem): Promise<string> => (await itemToPayload(item)).image_b64,
   /** Saves an enhanced photo; the first real photo stays available as original_path. */
@@ -256,30 +245,14 @@ export const api = {
 
   // Local Python computer vision. Does not need an AI key or a paid service.
   classifyPhoto: async (image_b64: string): Promise<ClothingSuggestion> => {
-    let response: Response;
-    try {
-      response = await timedFetch(`${BASE}/api/photos/classify`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64 }),
-      });
-    } catch {
-      throw new Error('Local classifier is unavailable. Start the local service with start-local.ps1, or label this photo manually.');
-    }
-    if (!response.ok) throw await extractError(response);
-    return response.json();
+    return photoService<ClothingSuggestion>('classify', { image_b64 }, devicePhotos && (() => devicePhotos!('classify', { image: image_b64 })),
+      'Local classifier is unavailable. Start the local service with start-local.ps1, or label this photo manually.');
   },
 
   cleanProductPhoto: async (image_b64: string, model: 'isnet-general-use' | 'birefnet-general-lite' = 'birefnet-general-lite', smoothWrinkles = false, onCropped?: (cropped: boolean) => void): Promise<string> => {
-    let response: Response;
-    try {
-      response = await timedFetch(`${BASE}/api/photos/cleanup`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image_b64, model, smooth_wrinkles: smoothWrinkles }),
-      });
-    } catch {
-      throw new Error('Cannot reach local photo cleanup, or it timed out. Start the Python backend; the first run downloads a model. You can also disable cleanup.');
-    }
-    if (!response.ok) throw await extractError(response);
-    const result = await response.json();
+    const result = await photoService<{ image_b64: string; cropped?: boolean }>('cleanup', { image_b64, model, smooth_wrinkles: smoothWrinkles },
+      devicePhotos && (() => devicePhotos!('clean', { image: image_b64 })),
+      'Cannot reach local photo cleanup, or it timed out. Start the Python backend; the first run downloads a model. You can also disable cleanup.');
     onCropped?.(!!result.cropped);
     return result.image_b64;
   },

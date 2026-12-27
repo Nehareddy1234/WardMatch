@@ -47,7 +47,7 @@ export default function Profile() {
           <LinkRow icon="key" title="Online AI" sub="Optional. Adds chat, try-on and colour analysis" onPress={() => router.navigate('/api-key')} testID="profile-key-row" />
         </View>
         <Txt kind="heading" style={{ marginTop: SP.xxl }}>Where your clothes are kept</Txt>
-        <Txt color={C.muted} style={{ marginTop: SP.sm }}>Your closet is saved on this device. Photos leave it only when you use Enhance, Gemini or online AI. Background removal runs on your own computer.</Txt>
+        <Txt color={C.muted} style={{ marginTop: SP.sm }}>Your closet is saved on this device. Photos leave it only when you use Enhance, Gemini or online AI. Background removal runs on this device.</Txt>
       </ScrollView>
     </SafeAreaView>
   );

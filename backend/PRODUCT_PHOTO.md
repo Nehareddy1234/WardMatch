@@ -45,7 +45,7 @@ These per-image corrections are CLI/Python options, not batch-wide or app UI con
 The area threshold is a heuristic, not a calibrated model confidence score.
 
 `--smooth-wrinkles --wrinkle-plugin your_module:create_editor` loads an explicitly
-configured `WrinkleEditor.edit(RGBA) -> Image` implementation. No plugin/model is bundled
+configured `WrinkleEditor.edit(RGBA) -> Image` implementation. No generative model is bundled
 or called by default. Plugins may alter patterns/colors or transmit images; select one
 deliberately. The original alpha and dimensions are enforced around the plugin output.
 
@@ -140,3 +140,55 @@ The cleanup endpoint also accepts `rotation_degrees` between -45 and 45.
 
 This aligns the photographed garment; folded sleeves, wrinkles, and fabric
 outside the original photograph still require physical rearrangement or editing.
+
+## Optional wrinkle and fold-shadow softening
+
+Select **Soften wrinkles & fold shadows (offline)** below a cleaned photo.
+The preview can be reverted with **Restore before smoothing**. Retouching is
+off by default and always reruns from the original with the selected segmentation
+model, preventing cumulative smoothing. Manual labels remain unchanged.
+
+CLI: `python product_photo.py input/ output/ --smooth-wrinkles`. Python:
+`CleanupOptions(smooth_wrinkles=True)`. API: `smooth_wrinkles: true`.
+The built-in `LocalWrinkleEditor` uses OpenCV bilateral filtering on medium-scale
+brightness, protects strong/chromatic edges and alpha boundaries, and bounds
+RGB changes to seven levels. No extra model, Internet, or paid API is required.
+It reduces modest crease contrast; it cannot unfold sleeves, remove deep folds,
+or reliably distinguish every printed line from a wrinkle. Inspect patterns
+and embroidery before saving.
+
+The existing `WrinkleEditor` interface / `--wrinkle-plugin module:factory` remains
+available for explicitly configured image-edit models; none is downloaded or
+invoked by default. Filtering reference: [OpenCV documentation](https://docs.opencv.org/4.11.0/d4/d13/tutorial_py_filtering.html).
+
+## Default model and ghost-mannequin presentation
+
+BiRefNet-lite is now the default segmentation model: on real phone photos of
+garments on tiled floors it keeps sleeve tips and leaves no floor fragments, where
+ISNet did. ISNet remains the **alternate cleanup** option.
+
+The app requests `ghost: true` by default: the cut-out garment gets rounded volume
+shading (edges up to ~6% darker, pattern and hue unchanged) and a soft studio
+shadow, approximating an invisible-mannequin photo. CLI: `--ghost`. This is shading,
+not 3D reconstruction: it does not add an inner back-neck panel or reshape a flat lay.
+
+## Enhance
+
+`POST /api/photos/reshape` makes a flat-lay, held-up or mannequin photo; an optional
+`instruction` (300 characters) refines an enhanced photo instead. The photo goes to a
+public Hugging Face demo by default, or Gemini with `RESHAPE_PROVIDER=gemini`. After a
+look, the garment's median colour is matched to the source photo within a bounded range.
+`POST /api/photos/fix-lighting` is offline. Generated photos can alter small details, so
+the app keeps the real photo with the item.
+
+## Enhance
+
+`POST /api/photos/enhance` (`photo_enhance.enhance_real`) runs offline on the real photo. It reduces
+crease-width brightness changes and lifts the light slightly; it never moves or draws fabric, so deep
+folds stay. Areas with colour changes or crisp edges (prints, embroidery) are left alone.
+
+New photos are enhanced automatically on the Add screen: the AI redraw when "Enhance with AI" is on, the
+piece's type is known and the free limit allows, otherwise the offline version. The cut-out is kept as the original.
+
+`POST /api/photos/reshape` is the AI redraw. It uploads the photo to a third party and
+generates a new picture, so details can differ from the real garment.

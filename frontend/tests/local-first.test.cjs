@@ -9,7 +9,7 @@ function load(relative, mocks = {}) {
   new Function('require', 'module', 'exports', code)(name => { if (name in mocks) return mocks[name]; throw new Error('Unexpected import: ' + name); }, module, module.exports);
   return module.exports;
 }
-const { matchOutfit, localAdvice } = load('src/local-stylist.ts');
+const { matchOutfit, localAdvice, improveOutfit } = load('src/local-stylist.ts', { './style-looks': load('src/style-looks.ts') });
 const item = (id, category, tags = [], extra = {}) => ({ id, category, tags, color: 'navy', needs_bottom: category === 'tops', image_path: 'data:image/jpeg;base64,abc', created_at: '', ...extra });
 
 test('local matching requires a complete outfit and handles tunics', () => {
@@ -50,7 +50,7 @@ test('manual add, outfit generation, chat and style guide need no network', asyn
   const oldFetch = global.fetch;
   global.fetch = async () => { networkCalls++; throw new Error('Network forbidden'); };
   const db = { listWardrobe: async () => wardrobe, listOutfits: async () => [], addOutfit: async o => ({ ...o, id: 'look', created_at: '' }), addWardrobe: async i => i, addChat: async c => c };
-  const { api } = load('src/api.ts', { './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => null, setItem: async () => true } }, './utils/local-db': { localDb: db, saveImage: async b => 'data:image/jpeg;base64,' + b } });
+  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => null, setItem: async () => true } }, './utils/local-db': { localDb: db, saveImage: async b => 'data:image/jpeg;base64,' + b } });
   try {
     const added = await api.addWardrobe('abc', { category: 'tops', color: 'blue', tags: [], needs_bottom: true });
     assert.equal(added.category, 'tops');
@@ -72,7 +72,7 @@ test('try-on preserves hydrated pieces and sends all six garments', async () => 
     assert.equal(JSON.parse(options.body).items.length, 6);
     return { ok: true, json: async () => ({ tryon_b64: 'render' }) };
   };
-  const { api } = load('src/api.ts', { './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => 'test-key' } }, './utils/local-db': { localDb: { getOutfit: async () => stored, getItem: async id => pieces.find(i => i.id === id), updateOutfitTryon: async () => {} }, saveImage: async () => 'render-path' } });
+  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => 'test-key' } }, './utils/local-db': { localDb: { getOutfit: async () => stored, getItem: async id => pieces.find(i => i.id === id), updateOutfitTryon: async () => {} }, saveImage: async () => 'render-path' } });
   try {
     const result = await api.tryOn('look');
     assert.equal(result.items.length, 6);
@@ -86,14 +86,14 @@ test('cleanup and clothing classification work without reading an AI key', async
   global.fetch = async (url, options) => {
     calls.push(url);
     assert.equal(JSON.parse(options.body).api_key, undefined);
-    if (url.endsWith('/cleanup')) assert.equal(JSON.parse(options.body).model, calls.length === 1 ? 'isnet-general-use' : 'birefnet-general-lite');
+    if (url.endsWith('/cleanup')) assert.equal(JSON.parse(options.body).model, calls.length === 1 ? 'birefnet-general-lite' : 'isnet-general-use');
     return { ok: true, json: async () => url.endsWith('/cleanup') ? { image_b64: 'clean-png' } : { category: 'outerwear', color: 'teal', tags: ['jacket'], needs_review: false } };
   };
-  const { api } = load('src/api.ts', { './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => { throw new Error('Must not read key'); } } }, './utils/local-db': {} });
+  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => { throw new Error('Must not read key'); } } }, './utils/local-db': {} });
   try {
     assert.equal(await api.cleanProductPhoto('raw'), 'clean-png');
     assert.equal((await api.classifyPhoto('clean-png')).category, 'outerwear');
-    assert.equal(await api.cleanProductPhoto('original', 'birefnet-general-lite'), 'clean-png');
+    assert.equal(await api.cleanProductPhoto('original', 'isnet-general-use'), 'clean-png');
     assert.equal(calls.length, 3);
   } finally { global.fetch = oldFetch; }
 });
@@ -102,9 +102,87 @@ test('online tagging cannot replace an already reviewed cleanup preview', async 
   const oldFetch = global.fetch;
   global.fetch = async () => ({ ok: true, json: async () => ({ image_b64: 'different-image', category: 'tops', color: 'blue', tags: [] }) });
   let saved;
-  const { api } = load('src/api.ts', { './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => 'test-key' } }, './utils/local-db': { localDb: { addWardrobe: async i => i }, saveImage: async image => { saved = image; return 'saved'; } } });
+  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => 'test-key' } }, './utils/local-db': { localDb: { addWardrobe: async i => i }, saveImage: async image => { saved = image; return 'saved'; } } });
   try {
     await api.addWardrobe('reviewed-clean-png', undefined, false, true);
     assert.equal(saved, 'reviewed-clean-png');
   } finally { global.fetch = oldFetch; }
+});
+
+test('improvement tips prefer owned swaps and flag gaps', () => {
+  const gym = item('gym', 'tops', ['sport']), work = item('work', 'tops', ['office']), b = item('b', 'bottoms', ['office']), sh = item('sh', 'shoes');
+  const tips = improveOutfit([gym, b], [gym, work, b, sh], 'office');
+  assert.ok(tips.some(t => t.kind === 'swap' && t.itemId === 'work'));
+  assert.ok(tips.some(t => t.kind === 'add' && t.itemId === 'sh'));
+  assert.ok(tips.some(t => t.kind === 'add' && !t.itemId && /accessor|belt/i.test(t.text)));
+  const loud = [item('r', 'tops', [], { color: 'red' }), item('g', 'bottoms', [], { color: 'green' }), item('y', 'shoes', [], { color: 'yellow' })];
+  assert.ok(improveOutfit(loud, loud, 'casual').some(t => t.kind === 'color'));
+});
+
+test('weather, held pieces and shown looks steer matching', () => {
+  const items = [item('t1', 'tops'), item('t2', 'tops'), item('b1', 'bottoms'), item('b2', 'bottoms', ['shorts']), item('coat', 'outerwear'), item('d', 'dresses')];
+  const ids = options => matchOutfit(items, 'casual', '', [], options).chosen.map(i => i.id);
+  assert.ok(ids({ weather: 'cold' }).includes('coat'));
+  assert.ok(!ids({ weather: 'cold', keep: ['t1'] }).includes('b2'));
+  assert.ok(!ids({ weather: 'hot' }).includes('coat'));
+  assert.ok(ids({ keep: ['coat'] }).includes('coat'));
+  assert.ok(ids({ keep: ['t2', 'b2'] }).includes('t2') && ids({ keep: ['t2', 'b2'] }).includes('b2'));
+  assert.throws(() => ids({ keep: ['t1', 'd'] }), /holding/);
+  const seen = [];
+  for (let i = 0; i < 5; i++) seen.push(ids({ seen }));
+  assert.equal(new Set(seen.map(s => s.join())).size, 5, 'every combination appears before any repeats');
+});
+test('outfits follow styling formulas and colour pairings', () => {
+  const { lookScore, findFormula, colorFamily } = load('src/style-looks.ts');
+  const p = (category, color, ...tags) => ({ category, color, tags });
+  assert.ok(lookScore([p('tops', 'white', 't-shirt'), p('bottoms', 'blue', 'jeans')]) > lookScore([p('tops', 'red', 't-shirt'), p('bottoms', 'green', 'trousers')]) + 3);
+  assert.equal(findFormula([p('tops', 'cream', 'sweater'), p('bottoms', 'brown', 'skirt')]).name, 'Knit and skirt');
+  assert.equal(findFormula([p('tops', 'pink', 'embroidered Indian kurti'), p('bottoms', 'white', 'palazzo pants')]).name, 'Kurti and palazzo');
+  assert.equal(colorFamily(p('tops', 'navy blue')), 'navy');
+  assert.ok(lookScore([p('tops', 'white', 'floral print'), p('bottoms', 'beige', 'striped')]) < lookScore([p('tops', 'white', 'floral print'), p('bottoms', 'beige')]));
+
+  const closet = [item('red', 'tops', ['blouse'], { color: 'red' }), item('cream', 'tops', ['sweater'], { color: 'cream' }), item('skirt', 'bottoms', ['skirt'], { color: 'brown' }),
+    item('green', 'bottoms', ['trousers'], { color: 'green' }), item('orange', 'accessories', ['handbag'], { color: 'orange' }), item('boots', 'shoes', ['boots'], { color: 'brown' })];
+  const look = matchOutfit(closet, 'casual');
+  assert.deepEqual(look.chosen.slice(0, 3).map(i => i.id), ['cream', 'skirt', 'boots']);
+  assert.match(look.rationale, /Knit and skirt/);
+  const clash = matchOutfit([closet[0], closet[3]], 'casual');
+  assert.match(clash.rationale, /closest match/, 'a weak look is not sold as a good one');
+});
+test('a full-length dress reaches the lower legs', () => {
+  const { placeGarment } = load('src/mannequin-fit.ts');
+  const p = placeGarment(item('d', 'dresses'), { ratio: 0.7, axis: 0.5, body: 0.9, bodice: 0.42, waist: 0.88, waist_axis: 0.5 });
+  assert.ok(p.top + p.height > 1500);
+});
+test('wear counts use distinct past days, and cost per wear needs both numbers', () => {
+  const { wearCounts, costPerWear, nextDays, dayKey } = load('src/wear.ts');
+  const outfits = [{ item_ids: ['a', 'b'], dates: ['2026-01-01', '2026-01-09'] }, { item_ids: ['a'], dates: ['2026-01-01', '2026-01-02'] }, { item_ids: ['a'] }];
+  assert.deepEqual(wearCounts(outfits, '2026-01-05'), { a: 2, b: 1 });
+  assert.equal(costPerWear(1000, 3), 333.33);
+  assert.equal(costPerWear(1000, 0), null);
+  assert.deepEqual(nextDays(3, new Date(2026, 11, 30, 23, 30)).map(dayKey), ['2026-12-30', '2026-12-31', '2027-01-01']);
+});
+test('garments sit on the right part of the mannequin', () => {
+  const { placeGarment, BODY } = load('src/mannequin-fit.ts');
+  const fit = { ratio: 0.9, axis: 0.5, body: 0.75, waist: 0.9, waist_axis: 0.5 };
+  const top = placeGarment(item('t', 'tops'), fit), trousers = placeGarment(item('b', 'bottoms'), { ...fit, ratio: 0.4 }), shoes = placeGarment(item('s', 'shoes'), { ...fit, ratio: 1.6 });
+  assert.equal(Math.round(top.left + top.width / 2), BODY.center);
+  assert.ok(top.top + top.height > trousers.top, 'no gap between top and trousers');
+  assert.ok(top.z > trousers.z);
+  assert.ok(trousers.top + trousers.height > 1750 && trousers.top + trousers.height < BODY.floor);
+  assert.equal(Math.round(shoes.top + shoes.height), BODY.floor);
+  assert.ok(placeGarment(item('h', 'accessories', ['hat']), fit).top < 50);
+});
+test('tucked hems stop at the waist and sleeves stay inside a layer', () => {
+  const { visibleBox, BODY } = load('src/mannequin-fit.ts');
+  const wide = { id: 't', left: 100, top: 332, width: 1000, height: 700, z: 3 };
+  assert.deepEqual(visibleBox(wide, { tucked: false, layered: false }), { left: 100, top: 332, width: 1000, height: 700 });
+  const box = visibleBox(wide, { tucked: true, layered: true });
+  assert.ok(box.top + box.height < BODY.waist + 60 && box.width < 450);
+});
+test('shop photos are shown without replacing the real one', () => {
+  const { shownPhoto } = load('src/mannequin-fit.ts');
+  assert.equal(shownPhoto({ image_path: 'real', cutout_path: 'cut', cutout_fit: { ironed: false } }), 'real');
+  assert.equal(shownPhoto({ image_path: 'real', cutout_path: 'shop', cutout_fit: { ironed: true } }), 'shop');
+  assert.equal(shownPhoto({ image_path: 'real', cutout_path: null, cutout_fit: null }), 'real');
 });

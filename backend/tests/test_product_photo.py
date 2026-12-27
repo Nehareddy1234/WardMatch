@@ -71,13 +71,31 @@ def test_matting_is_bounded_and_recovers_from_memory_error(monkeypatch):
     import product_photo as photo
     calls = []
     def remove(image, **options):
-        calls.append((image.size, options['alpha_matting']))
-        if options['alpha_matting']:
-            raise MemoryError('simulated exhausted refinement memory')
+        calls.append((image.size, 'model'))
+        return Image.new('L', image.size, 255)
+    def matting(image, mask, *thresholds):
+        assert image.size == mask.size
+        calls.append((image.size, 'matting'))
+        raise MemoryError('simulated exhausted refinement memory')
+    def naive(image, mask):
+        calls.append((image.size, 'fallback'))
         return image.convert('RGBA')
     monkeypatch.setitem(sys.modules, 'rembg', SimpleNamespace(remove=remove))
+    monkeypatch.setitem(sys.modules, 'rembg.bg', SimpleNamespace(alpha_matting_cutout=matting, naive_cutout=naive))
     monkeypatch.setattr(photo, '_session', lambda model: object())
     result = photo._segment(Image.new('RGB', (1800, 2400)), 'isnet-general-use')
     assert result.size == (1800, 2400)
     assert all(max(size) <= 1024 for size, _ in calls)
-    assert [matting for _, matting in calls] == [True, False]
+    assert [step for _, step in calls] == ['model', 'matting', 'fallback']
+
+
+def test_ghost_shading_darkens_edges_not_centre_and_keeps_alpha():
+    import numpy as np
+    import product_photo as photo
+    rgba = np.zeros((200, 200, 4), np.uint8)
+    rgba[40:160, 60:140] = (200, 150, 160, 255)
+    out = photo._ghost_volume(rgba)
+    assert (out[..., 3] == rgba[..., 3]).all()
+    assert out[100, 100, 0] > out[100, 61, 0]          # centre brighter than edge
+    assert out[100, 100, 0] >= 200 * 0.85              # bounded change
+    assert photo.CleanupOptions().model == 'birefnet-general-lite'

@@ -36,6 +36,15 @@ from the development server or static host; offline page reload/PWA caching is n
   you supplied, neutral color combinations and recent outfit history. It requires a top
   plus bottom or a complete dress; kurtis/tunics also require a bottom.
 - View outfits as collages of the actual garment photos and bookmark them.
+- See an outfit on a mannequin. Your photos are cut out by the local Python service and layered
+  in place; nothing is redrawn by AI unless you ask. Each cutout is made once, then stored with the piece.
+- Optionally turn mannequin clothes into ironed shop photos with AI (opt-in; sends those photos to the
+  configured image service). They then show in the closet too; the real photos are kept
+  and **Use my real photo** switches back.
+- Outfits follow built-in styling formulas and colour pairings (`frontend/src/style-looks.ts`), not live Pinterest data.
+- Mix and match: step through pieces, hold the ones you like, shuffle the rest, tuck the top in.
+- Match for hot, mild, cold or rainy weather, which you choose. No location is used.
+- Plan outfits for the coming week, and track wears and cost per wear.
 - Ask the local styling guide for simple wardrobe or color suggestions. This is a rule-based
   helper, not a language model or photo interpreter.
 - Read built-in style ideas. These are explicitly labeled offline guidance, not live trends.
@@ -109,6 +118,10 @@ Physical-device and paid-provider tests have not been run for this revision.
 
 - `frontend/src/local-stylist.ts`: pure local matching and advice rules.
 - `frontend/src/OutfitCollage.tsx`: photo-based local previews.
+- `frontend/app/studio.tsx`, `frontend/src/Mannequin.tsx`, `frontend/src/mannequin-fit.ts`: mix and match, and garment placement.
+- `frontend/scripts/make_mannequin.py`: draws the mannequin image; keep its landmarks in step with `BODY`.
+- `backend/garment_cutout.py`: transparent cutouts and proportions. If Windows blocks a `rembg` dependency,
+  `product_photo.py` runs the downloaded model directly with ONNX Runtime.
 - `frontend/src/api.ts`: local orchestration plus optional backend requests.
 - `frontend/src/utils/local-db.ts`: native SQLite and image storage.
 - `frontend/src/utils/local-db.web.ts`: IndexedDB storage and legacy migration.

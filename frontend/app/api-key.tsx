@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, ActivityIndicator } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { api } from '@/src/api';
 import { useSettings } from '@/src/settings';
 import { showToast, errorMessage } from '@/src/toast';
+import { Txt, Button, TextButton, Field, Page } from '@/src/ui';
 import { C, SP } from '@/src/theme';
 
 export default function ApiKeySetup() {
@@ -23,17 +23,12 @@ export default function ApiKeySetup() {
     } catch (e) { showToast(errorMessage(e)); }
     finally { setBusy(false); }
   };
-  return <SafeAreaView style={{ flex: 1, backgroundColor: C.surface }} testID="api-key-screen">
-    <ScrollView contentContainerStyle={{ padding: SP.xl, gap: SP.lg }}>
-      <Pressable onPress={() => router.replace('/(tabs)/home')}><Text style={{ color: C.brand }}>Continue without AI</Text></Pressable>
-      <Text style={{ fontSize: 32, color: C.onSurface }}>Optional AI</Text>
-      <Text style={{ color: C.muted }}>Your wardrobe and local outfit builder work without a server or API key. Connect AI only for photo tagging, open-ended chat, live trend styling, selfie analysis and generated try-on images.</Text>
-      <Text style={{ color: C.muted }}>AI sends your request and relevant photos to the configured backend and AI provider. Use an Emergent LLM key from app.emergent.sh. On web, the key stays in memory until the page reloads. On mobile, it is stored in the device keychain.</Text>
-      <TextInput accessibilityLabel="AI API key" testID="api-key-input" value={input} onChangeText={setInput} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="Emergent LLM key" style={{ padding: 16, borderWidth: 1, borderColor: C.borderStrong, color: C.onSurface }} />
-      <Pressable testID="api-key-submit-btn" disabled={busy || !input.trim()} onPress={submit} style={{ padding: 16, backgroundColor: C.onSurface }}>
-        {busy ? <ActivityIndicator color={C.onSurfaceInverse} /> : <Text style={{ color: C.onSurfaceInverse }}>Validate and save key</Text>}
-      </Pressable>
-      {!!apiKey && <Pressable disabled={busy} onPress={async () => { try { await logout(); setInput(''); showToast('Key removed'); } catch (e) { showToast(errorMessage(e)); } }}><Text style={{ color: C.error }}>Delete key from device</Text></Pressable>}
-    </ScrollView>
-  </SafeAreaView>;
+  return <Page title="Online AI" testID="api-key-screen" footer={<Button label="Check and save key" onPress={submit} busy={busy} disabled={!input.trim()} testID="api-key-submit-btn" />}>
+    <View style={{ gap: SP.lg }}>
+      <Txt>You do not need this. Your closet, outfits and background removal all work without it.</Txt>
+      <Txt>A key adds photo tagging, open-ended chat, live trends, colour analysis and try-on pictures. These send your request and the photos involved to an AI provider, which may charge you.</Txt>
+      <Field label="Emergent LLM key" hint="Get one from app.emergent.sh. In a browser the key is forgotten when the page reloads. On a phone it is kept in the secure keychain." testID="api-key-input" value={input} onChangeText={setInput} secureTextEntry autoCapitalize="none" autoCorrect={false} />
+      {!!apiKey && <TextButton label="Delete key" color={C.error} disabled={busy} onPress={async () => { try { await logout(); setInput(''); showToast('Key deleted', 'success'); } catch (e) { showToast(errorMessage(e)); } }} />}
+    </View>
+  </Page>;
 }

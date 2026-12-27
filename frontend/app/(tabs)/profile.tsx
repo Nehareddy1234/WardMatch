@@ -1,71 +1,54 @@
 import { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { View, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { Feather } from '@expo/vector-icons';
-import { api } from '@/src/api';
-import { C, SP, F } from '@/src/theme';
+import { api, WardrobeItem } from '@/src/api';
+import { costPerWear, wearCounts } from '@/src/wear';
+import { itemName } from '@/src/Rail';
+import { Txt, LinkRow } from '@/src/ui';
+import { C, SP } from '@/src/theme';
+
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export default function Profile() {
   const router = useRouter();
   const [stats, setStats] = useState({ items: 0, outfits: 0 });
+  const [facts, setFacts] = useState<{ id: string; title: string; sub: string }[]>([]);
   const [color, setColor] = useState<any>(null);
 
   useFocusEffect(useCallback(() => {
     Promise.all([api.listWardrobe(), api.listOutfits(), api.latestColor()]).then(([i, o, c]) => {
       setStats({ items: i.length, outfits: o.length });
+      const wears = wearCounts(o);
+      const by = (rank: (x: WardrobeItem) => number | null) => i.filter(x => rank(x) !== null).sort((a, b) => rank(b)! - rank(a)!)[0];
+      const most = by(x => wears[x.id] || null);
+      const value = by(x => { const cost = costPerWear(x.price, wears[x.id]); return cost && -cost; });
+      const idle = i.filter(x => !wears[x.id]);
+      setFacts(!most ? [] : [
+        { id: most.id, title: `Most worn: ${itemName(most)}`, sub: count(wears[most.id], 'day') },
+        ...(value ? [{ id: value.id, title: `Best value: ${itemName(value)}`, sub: `${costPerWear(value.price, wears[value.id])!.toLocaleString()} per wear` }] : []),
+        ...(idle.length ? [{ id: idle[0].id, title: `${count(idle.length, 'piece')} not worn yet`, sub: `Start with ${itemName(idle[0]).toLowerCase()}` }] : []),
+      ]);
       if (c) setColor(c);
     }).catch(() => {});
   }, []));
 
   return (
-    <SafeAreaView style={s.root} edges={['top']} testID="profile-screen">
-      <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
-        <View style={s.header}>
-          <Text style={s.eyebrow}>WARDMATCH</Text>
-          <Text style={s.name}>On-device wardrobe</Text>
-          <Text style={s.email}>Your wardrobe is stored on this device. Optional AI sends requests and relevant photos to the backend and AI provider.</Text>
+    <SafeAreaView style={{ flex: 1, backgroundColor: C.surface }} edges={['top']} testID="profile-screen">
+      <ScrollView contentContainerStyle={{ padding: SP.xl, maxWidth: 720 }}>
+        <Txt kind="title">You</Txt>
+        <Txt style={{ marginTop: SP.md }}>You have {count(stats.items, 'piece')} in your closet and {count(stats.outfits, 'outfit')}.</Txt>
+        {facts.length > 0 && <>
+          <Txt kind="heading" style={{ marginTop: SP.xxl }}>What you wear</Txt>
+          {facts.map((f, n) => <LinkRow key={n} icon={(['repeat', 'tag', 'archive'] as const)[f.title.startsWith('Most') ? 0 : f.title.startsWith('Best') ? 1 : 2]} title={f.title} sub={f.sub} onPress={() => router.push(f.title.startsWith('Most') || f.title.startsWith('Best') ? `/item/${f.id}` : { pathname: '/studio', params: { keep: f.id } })} />)}
+        </>}
+        <View style={{ marginTop: SP.xl, borderTopWidth: 1, borderTopColor: C.divider }}>
+          <LinkRow icon="droplet" title="Your colours" sub={color?.season ? `Your season is ${color.season}` : 'Find the shades that suit you'} onPress={() => router.push('/color')} testID="profile-color-row" />
+          <LinkRow icon="key" title="Online AI" sub="Optional. Adds chat, try-on and colour analysis" onPress={() => router.navigate('/api-key')} testID="profile-key-row" />
         </View>
-
-        <View style={s.statsRow}>
-          <View style={s.statCard}>
-            <Text style={s.statNum}>{stats.items}</Text>
-            <Text style={s.statLabel}>ITEMS</Text>
-          </View>
-          <View style={s.statCard}>
-            <Text style={s.statNum}>{stats.outfits}</Text>
-            <Text style={s.statLabel}>OUTFITS</Text>
-          </View>
-        </View>
-
-        <View style={s.section}>
-          <Pressable style={s.row} onPress={() => router.push('/color')} testID="profile-color-row">
-            <Feather name="droplet" size={18} color={C.onSurface} />
-            <Text style={s.rowTitle}>Color analysis</Text>
-            <Feather name="chevron-right" size={18} color={C.muted} />
-          </Pressable>
-          <Pressable style={s.row} onPress={() => router.navigate('/api-key')} testID="profile-key-row">
-            <Feather name="key" size={18} color={C.onSurface} />
-            <Text style={s.rowTitle}>Optional AI settings</Text>
-            <Feather name="chevron-right" size={18} color={C.muted} />
-          </Pressable>
-        </View>
+        <Txt kind="heading" style={{ marginTop: SP.xxl }}>Where your clothes are kept</Txt>
+        <Txt color={C.muted} style={{ marginTop: SP.sm }}>Your closet is saved on this device. Photos leave it only when you use Enhance, Gemini or online AI. Background removal runs on your own computer.</Txt>
       </ScrollView>
     </SafeAreaView>
   );
 }
-
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: C.surface },
-  header: { paddingHorizontal: SP.xl, paddingTop: SP.lg, paddingBottom: SP.xl },
-  eyebrow: { fontSize: 10, letterSpacing: 2, color: C.muted, marginBottom: SP.sm },
-  name: { fontFamily: F.display, fontSize: 36, color: C.onSurface },
-  email: { color: C.muted, fontSize: 13, marginTop: 4 },
-  statsRow: { flexDirection: 'row', marginHorizontal: SP.xl, gap: SP.md, marginBottom: SP.xl },
-  statCard: { flex: 1, backgroundColor: C.surfaceSecondary, padding: SP.xl, alignItems: 'center' },
-  statNum: { fontFamily: F.display, fontSize: 44, color: C.onSurface },
-  statLabel: { fontSize: 10, letterSpacing: 2, color: C.muted, marginTop: 4 },
-  section: { paddingHorizontal: SP.xl },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: SP.lg, borderBottomWidth: 1, borderBottomColor: C.divider, gap: SP.md },
-  rowTitle: { color: C.onSurface, fontSize: 15, flex: 1 },
-});

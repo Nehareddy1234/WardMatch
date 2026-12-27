@@ -1,12 +1,20 @@
+import type { Fit } from '../mannequin-fit';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type WardrobeItem = {
   id: string;
   image_path: string;
+  /** The photo before enhancement, kept so the user can go back. */
+  original_path?: string | null;
   category: string;
   color: string;
   tags: string[];
   needs_bottom: boolean;
+  /** What it cost, for cost per wear. */
+  price?: number | null;
+  /** Transparent version of image_path for the mannequin; cleared when the photo changes. */
+  cutout_path?: string | null;
+  cutout_fit?: Fit | null;
   created_at: string;
 };
 
@@ -19,6 +27,9 @@ export type Outfit = {
   tryon_path: string;
   saved: boolean;
   trend: boolean;
+  /** Local days (YYYY-MM-DD) it was worn or is planned for. */
+  dates?: string[];
+  tucked?: boolean;
   created_at: string;
   items?: WardrobeItem[];
 };
@@ -105,7 +116,8 @@ export const localDb = {
   addWardrobe: (item: Omit<WardrobeItem, 'id' | 'created_at'>) => add('wardrobe', item),
   listWardrobe: async (category?: string) => newest((await all<WardrobeItem>('wardrobe')).filter(i => !category || category === 'all' || i.category === category)),
   getItem: (id: string) => get<WardrobeItem>('wardrobe', id),
-  updateWardrobe: (id: string, fields: Partial<Pick<WardrobeItem, 'category' | 'color' | 'tags' | 'needs_bottom'>>) => update('wardrobe', id, fields),
+  updateWardrobe: (id: string, fields: Partial<Pick<WardrobeItem, 'category' | 'color' | 'tags' | 'needs_bottom' | 'image_path' | 'original_path' | 'price' | 'cutout_path' | 'cutout_fit'>>) =>
+    update('wardrobe', id, fields.image_path ? { cutout_path: null, cutout_fit: null, ...fields } : fields),
   deleteWardrobe: async (id: string) => {
     const db = await database(); const tx = db.transaction(['wardrobe', 'outfits'], 'readwrite'); const done = completed(tx);
     tx.objectStore('wardrobe').delete(id);
@@ -123,6 +135,7 @@ export const localDb = {
   listOutfits: async () => newest(await all<Outfit>('outfits')),
   getOutfit: (id: string) => get<Outfit>('outfits', id),
   saveOutfit: (id: string) => update('outfits', id, { saved: true }),
+  setOutfitDates: (id: string, dates: string[]) => update('outfits', id, { dates }),
   updateOutfitTryon: (id: string, tryon_path: string) => update('outfits', id, { tryon_path }),
   deleteOutfit: (id: string) => remove('outfits', id),
   addChat: (c: Omit<ChatMessage, 'id' | 'created_at'>) => add('chats', c),

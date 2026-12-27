@@ -23,6 +23,20 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
 app = FastAPI()
+
+
+@app.on_event("startup")
+async def _warm_photo_model():
+    """Load the segmentation model in the background so the first upload is fast."""
+    if os.environ.get("WARDMATCH_SKIP_WARMUP"):
+        return
+    def load():
+        try:
+            from product_photo import warm_up
+            warm_up()
+        except Exception as exc:  # Model missing/offline: cleanup reports it on first use.
+            logging.getLogger(__name__).warning("Photo model warm-up skipped: %s", exc)
+    asyncio.get_running_loop().run_in_executor(None, load)
 api = APIRouter(prefix="/api")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -247,7 +261,9 @@ class TestKeyIn(BaseModel):
 class ProductPhotoIn(BaseModel):
     image_b64: str
     shadow: bool = False
-    model: Literal["isnet-general-use", "birefnet-general-lite"] = "isnet-general-use"
+    model: Literal["isnet-general-use", "birefnet-general-lite"] = "birefnet-general-lite"
+    ghost: bool = True
+    smooth_wrinkles: bool = False
     rotation_degrees: Optional[float] = Field(default=None, ge=-45, le=45, allow_inf_nan=False)
 
 
@@ -295,13 +311,15 @@ async def cleanup_photo(body: ProductPhotoIn):
             source.write_bytes(raw)
             result = clean_product_photo(source, target, CleanupOptions(
                 model=body.model, shadow=body.shadow, rotation_degrees=body.rotation_degrees,
+                smooth_wrinkles=body.smooth_wrinkles, ghost=body.ghost,
                 review_dir=ROOT_DIR / "needs_review",
             ))
             if result.status != "ok":
                 message = "Could not read this image." if result.status == "skipped" else "The garment mask is too small. A copy was kept in the backend needs_review folder. Disable cleanup to save the original."
                 raise HTTPException(422, message)
             return {"image_b64": base64.b64encode(target.read_bytes()).decode("ascii"),
-                    "rotation_degrees": result.rotation_degrees}
+                    "rotation_degrees": result.rotation_degrees,
+                    "cropped": "cropped" in result.warnings}
     async with _photo_semaphore:
         try:
             return await asyncio.to_thread(process)
@@ -310,6 +328,143 @@ async def cleanup_photo(body: ProductPhotoIn):
         except Exception:
             log.exception("Local product photo cleanup failed")
             raise HTTPException(503, "Local cleanup failed. Check Python dependencies/model download, or disable cleanup and save the original.")
+
+
+class ReshapeIn(BaseModel):
+    image_b64: str
+    look: Literal["flat", "held", "ghost"] = "flat"
+    # What the piece is, so the AI keeps it that way and the result can be checked.
+    category: Optional[Literal["tops", "bottoms", "dresses", "outerwear", "shoes", "accessories"]] = None
+    tags: List[str] = Field(default_factory=list, max_length=30)
+    # Refine: a short change to an already enhanced photo, instead of a look.
+    instruction: Optional[str] = Field(default=None, max_length=300)
+
+
+class LightingIn(BaseModel):
+    image_b64: str
+
+
+class RotateIn(BaseModel):
+    image_b64: str
+    degrees: float = Field(ge=-180, le=180)
+
+
+@api.post("/photos/rotate")
+async def rotate_clean_photo(body: RotateIn):
+    """Offline manual alignment of a finished photo."""
+    if len(body.image_b64) > 24_000_000:
+        raise HTTPException(413, "Photo is too large.")
+    from photo_enhance import rotate_photo
+    try:
+        return {"image_b64": await asyncio.to_thread(rotate_photo, body.image_b64, body.degrees)}
+    except (ValueError, OSError):
+        raise HTTPException(422, "Could not read this image.")
+
+
+@api.post("/photos/enhance")
+async def enhance_photo(body: LightingIn):
+    """Offline: softens creases on the real photo. Nothing is redrawn or uploaded."""
+    if len(body.image_b64) > 24_000_000:
+        raise HTTPException(413, "Photo is too large.")
+    from photo_enhance import enhance_real
+    try:
+        return {"image_b64": await asyncio.to_thread(enhance_real, body.image_b64)}
+    except (ValueError, OSError):
+        raise HTTPException(422, "Could not read this image.")
+
+
+class CutoutIn(BaseModel):
+    image_b64: str
+    enhance: bool = False  # soften creases first, offline
+
+
+@api.post("/photos/cutout")
+async def cutout_photo(body: CutoutIn):
+    """Offline: transparent, trimmed garment plus its proportions, for the mannequin."""
+    if len(body.image_b64) > 24_000_000:
+        raise HTTPException(413, "Photo is too large.")
+    from garment_cutout import make_cutout
+    async with _photo_semaphore:
+        try:
+            return await asyncio.to_thread(make_cutout, body.image_b64, enhance=body.enhance)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, "Could not find a garment in this photo.") from exc
+        except Exception:
+            log.exception("Cutout failed")
+            raise HTTPException(503, "Could not cut out this photo. Check the Python service.")
+
+
+@api.post("/photos/fix-lighting")
+async def fix_photo_lighting(body: LightingIn):
+    """Offline exposure and sharpness repair."""
+    if len(body.image_b64) > 24_000_000:
+        raise HTTPException(413, "Photo is too large.")
+    from photo_enhance import fix_lighting
+    try:
+        return {"image_b64": await asyncio.to_thread(fix_lighting, body.image_b64)}
+    except (ValueError, OSError):
+        raise HTTPException(422, "Could not read this image.")
+
+
+def _reshape_provider() -> str:
+    """Free Hugging Face demo by default; Gemini only when explicitly chosen and keyed."""
+    return os.environ.get("RESHAPE_PROVIDER", "huggingface").strip().lower()
+
+
+@api.get("/photos/reshape/status")
+async def reshape_status():
+    from gemini_reshape import configured
+    provider = _reshape_provider()
+    if provider == "gemini":
+        return {"configured": configured(), "provider": "gemini", "paid": True}
+    return {"configured": True, "provider": "huggingface", "paid": False}
+
+
+@api.post("/photos/reshape")
+async def reshape_photo(body: ReshapeIn):
+    """Opt-in: sends the cleaned photo to the configured image-edit service (third party)."""
+    if len(body.image_b64) > 24_000_000:
+        raise HTTPException(413, "Photo is too large.")
+    instruction = (body.instruction or "").strip() or None
+    from garment_prompts import look_prompt, refine_prompt
+    prompt = refine_prompt(instruction, body.category, body.tags) if instruction else look_prompt(body.look, body.category, body.tags)
+    load_dotenv(ROOT_DIR / ".env", override=True)  # Pick up a newly pasted HF_TOKEN without a restart.
+    try:
+        if _reshape_provider() == "gemini":
+            from gemini_reshape import reshape, ReshapeError
+            try:
+                image_b64, mime = await reshape(body.image_b64, prompt)
+            except ReshapeError as exc:
+                raise HTTPException(exc.status, str(exc))
+        else:
+            from hf_reshape import reshape_sync, HFReshapeError
+            try:
+                image_b64, mime = await asyncio.to_thread(reshape_sync, body.image_b64, prompt)
+            except HFReshapeError as exc:
+                raise HTTPException(exc.status, str(exc))
+    except (ValueError, OSError):
+        raise HTTPException(422, "Invalid image encoding.")
+    from photo_enhance import white_backdrop
+    try:
+        image_b64, mime = await asyncio.to_thread(white_backdrop, image_b64), "image/png"
+    except Exception:
+        log.exception("Could not whiten the backdrop; returning it as generated")
+    if not instruction:  # A refinement may change colour on purpose.
+        from photo_enhance import match_colors
+        try:
+            image_b64, mime = await asyncio.to_thread(match_colors, image_b64, body.image_b64), "image/png"
+        except Exception:
+            log.exception("Colour matching failed; returning the AI photo as generated")
+    different = False
+    if body.category:
+        def check() -> bool:
+            from clothing_classifier import classify_clothing, is_different_garment
+            return is_different_garment(classify_clothing(Image.open(io.BytesIO(base64.b64decode(image_b64)))), body.category)
+        try:
+            different = await asyncio.to_thread(check)
+        except Exception:
+            log.exception("Could not check the generated garment type")
+    return {"image_b64": image_b64, "mime": mime, "different_garment": different}
 
 
 @api.post("/ai/process-item")

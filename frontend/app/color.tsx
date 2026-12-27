@@ -1,13 +1,12 @@
 import { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable, Image, ActivityIndicator, ScrollView } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, StyleSheet, Image } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { Feather } from '@expo/vector-icons';
 import { useSettings } from '@/src/settings';
 import { api } from '@/src/api';
 import { showToast, errorMessage } from '@/src/toast';
-import { C, SP, F } from '@/src/theme';
+import { Txt, Button, Page } from '@/src/ui';
+import { C, SP } from '@/src/theme';
 
 export default function ColorAnalysis() {
   const router = useRouter();
@@ -31,85 +30,34 @@ export default function ColorAnalysis() {
     setBusy(false);
   };
 
+  const swatches = (label: string, colors: string[]) => <View>
+    <Txt kind="heading" style={{ marginTop: SP.xl, marginBottom: SP.md }}>{label}</Txt>
+    <View style={s.swatches}>{colors.map((c, i) => <View key={i} accessibilityLabel={c} style={[s.cloth, { backgroundColor: c }]} />)}</View>
+  </View>;
+
   return (
-    <SafeAreaView style={s.root} testID="color-screen">
-      <View style={s.header}>
-        <Pressable onPress={() => router.back()} hitSlop={12}><Feather name="arrow-left" size={22} color={C.onSurface} /></Pressable>
-        <Text style={s.headerTxt}>COLOR ANALYSIS</Text>
-        <View style={{ width: 22 }} />
-      </View>
-      <ScrollView contentContainerStyle={{ padding: SP.xl, paddingBottom: 120 }}>
-        <Text style={s.title}>Discover your{'\n'}seasonal palette.</Text>
-        <Text style={s.sub}>Optional online AI analysis. Your selfie is uploaded to the backend and AI provider; a key is required.</Text>
-
-        <Pressable style={s.uploader} onPress={pick} testID="color-upload-btn">
-          {b64 ? (
-            <Image source={{ uri: `data:image/jpeg;base64,${b64}` }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-          ) : (
-            <View style={s.uploadEmpty}><Feather name="camera" size={28} color={C.muted} /><Text style={s.uploadTxt}>Tap to upload selfie</Text></View>
-          )}
-        </Pressable>
-
-        {b64 && !result && (
-          <Pressable style={s.cta} onPress={analyze} disabled={busy} testID="color-analyze-btn">
-            {busy ? <ActivityIndicator color={C.onSurfaceInverse} /> : <Text style={s.ctaText}>Analyze</Text>}
-          </Pressable>
-        )}
-
-        {result && (
-          <View style={s.result}>
-            <Text style={s.eyebrow}>YOUR SEASON</Text>
-            <Text style={s.season}>{result.season}</Text>
-            <Text style={s.desc}>{result.description}</Text>
-
-            <Text style={s.swatchLabel}>BEST COLORS</Text>
-            <View style={s.swatchGrid}>
-              {result.best_colors.map((c, i) => (
-                <View key={i} style={s.swatchCard}>
-                  <View style={[s.swatch, { backgroundColor: c }]} />
-                  <Text style={s.swatchHex}>{c.toUpperCase()}</Text>
-                </View>
-              ))}
-            </View>
-
-            <Text style={s.swatchLabel}>AVOID</Text>
-            <View style={s.swatchGrid}>
-              {result.avoid_colors.map((c, i) => (
-                <View key={i} style={s.swatchCard}>
-                  <View style={[s.swatch, { backgroundColor: c }]} />
-                  <Text style={s.swatchHex}>{c.toUpperCase()}</Text>
-                </View>
-              ))}
-            </View>
-
-            <Pressable style={[s.cta, { marginTop: SP.xl }]} onPress={() => { setResult(null); setB64(null); }}>
-              <Text style={s.ctaText}>Re-analyze</Text>
-            </Pressable>
-          </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+    <Page title="Your colours" testID="color-screen">
+      {result ? <>
+        <Txt kind="heading">{result.season}</Txt>
+        <Txt style={{ marginTop: SP.sm }}>{result.description}</Txt>
+        {swatches('Wear more of', result.best_colors)}
+        {swatches('Wear less of', result.avoid_colors)}
+        <Button label="Try another selfie" kind="secondary" style={{ alignSelf: 'flex-start', marginTop: SP.xxl }} onPress={() => { setResult(null); setB64(null); }} />
+      </> : <>
+        <Txt>See which shades suit your skin, hair and eyes. Your selfie is sent to an online AI service, so this needs an AI key.</Txt>
+        {!!b64 && <Image source={{ uri: `data:image/jpeg;base64,${b64}` }} style={s.selfie} resizeMode="cover" />}
+        <View style={s.actions}>
+          {!!b64 && <Button label="Find my colours" onPress={analyze} busy={busy} testID="color-analyze-btn" />}
+          <Button label={!hasKey ? 'Set up online AI' : b64 ? 'Change photo' : 'Choose a selfie'} kind={b64 ? 'secondary' : 'primary'} onPress={pick} disabled={busy} testID="color-upload-btn" />
+        </View>
+      </>}
+    </Page>
   );
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: C.surface },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: SP.xl, paddingVertical: SP.md, borderBottomWidth: 1, borderBottomColor: C.divider },
-  headerTxt: { fontSize: 11, letterSpacing: 2, color: C.onSurface },
-  title: { fontFamily: F.display, fontSize: 34, lineHeight: 38, color: C.onSurface, marginBottom: SP.sm },
-  sub: { color: C.muted, fontSize: 14, marginBottom: SP.xl },
-  uploader: { aspectRatio: 1, backgroundColor: C.surfaceSecondary, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  uploadEmpty: { alignItems: 'center' },
-  uploadTxt: { color: C.muted, marginTop: SP.sm },
-  cta: { backgroundColor: C.onSurface, paddingVertical: 16, alignItems: 'center', marginTop: SP.xl },
-  ctaText: { color: C.onSurfaceInverse, letterSpacing: 2, fontWeight: '600' },
-  result: { marginTop: SP.xl },
-  eyebrow: { fontSize: 10, letterSpacing: 2, color: C.muted, marginBottom: SP.sm },
-  season: { fontFamily: F.display, fontSize: 32, color: C.onSurface, marginBottom: SP.sm },
-  desc: { color: C.onSurface, fontSize: 14, lineHeight: 22, marginBottom: SP.xl },
-  swatchLabel: { fontSize: 11, letterSpacing: 2, color: C.muted, marginTop: SP.lg, marginBottom: SP.md },
-  swatchGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: SP.sm },
-  swatchCard: { width: '31%', alignItems: 'center' },
-  swatch: { width: '100%', aspectRatio: 1, borderWidth: 1, borderColor: C.border },
-  swatchHex: { fontSize: 10, color: C.muted, marginTop: 4 },
+  selfie: { width: '100%', maxWidth: 360, aspectRatio: 1, borderRadius: 4, marginTop: SP.xl },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: SP.md, marginTop: SP.xl },
+  swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: SP.md },
+  cloth: { width: 72, height: 96, borderRadius: 4, borderWidth: 1, borderColor: C.divider },
 });

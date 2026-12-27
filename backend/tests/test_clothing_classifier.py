@@ -61,3 +61,27 @@ def test_cleanup_uses_requested_local_model(monkeypatch):
         image_b64=base64.b64encode(b'local image bytes').decode(), model='birefnet-general-lite')))
     assert selected == ['birefnet-general-lite']
     assert base64.b64decode(result['image_b64']).startswith(b'\x89PNG')
+
+
+def _result(**scores):
+    return {"scores": {**dict.fromkeys(classifier.LABELS, 0.0), **scores}}
+
+
+def test_generated_blouse_is_not_accepted_for_a_skirt():
+    assert classifier.is_different_garment(_result(tops=.5, outerwear=.3, bottoms=.08), 'bottoms')
+    assert not classifier.is_different_garment(_result(bottoms=.4, tops=.35), 'bottoms')
+    # A kurti may be labelled a top or a dress.
+    assert not classifier.is_different_garment(_result(dresses=.7, tops=.2), 'tops')
+
+
+def test_reshape_reports_a_different_garment(monkeypatch):
+    import hf_reshape
+    buffer = io.BytesIO()
+    Image.new('RGB', (32, 32), 'white').save(buffer, 'PNG')
+    photo = base64.b64encode(buffer.getvalue()).decode()
+    seen = []
+    monkeypatch.setattr(server, '_reshape_provider', lambda: 'huggingface')
+    monkeypatch.setattr(hf_reshape, 'reshape_sync', lambda image, prompt: (seen.append(prompt), (photo, 'image/png'))[1])
+    monkeypatch.setattr(classifier, 'classify_clothing', lambda image: _result(tops=.8, bottoms=.05))
+    result = asyncio.run(server.reshape_photo(server.ReshapeIn(image_b64=photo, category='bottoms', tags=['skirt'])))
+    assert result['different_garment'] and 'skirt' in seen[0]

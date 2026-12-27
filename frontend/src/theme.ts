@@ -1,26 +1,29 @@
+// Garment photos are cut out on white, so the page is pure white and the
+// clothes sit directly on it. Keep photos off tinted panels.
 export const C = {
-  surface: '#FDFBF7',
-  onSurface: '#1A1A1A',
-  surfaceSecondary: '#F4F1EA',
-  surfaceTertiary: '#EBE5D9',
-  surfaceInverse: '#1C1B1A',
-  onSurfaceInverse: '#FDFBF7',
-  brand: '#A65D47',
-  onBrand: '#FDFBF7',
-  border: '#EBE5D9',
-  borderStrong: '#D1C7B3',
-  divider: '#F4F1EA',
-  muted: '#6B6B6B',
-  success: '#4A6B53',
-  error: '#964545',
+  surface: '#FFFFFF',
+  onSurface: '#171B3A',
+  surfaceSecondary: '#F1F3FA',
+  surfaceTertiary: '#DDE1F0',
+  onSurfaceInverse: '#FFFFFF',
+  brand: '#2B3A8C',
+  highlight: '#FFC54A',
+  borderStrong: '#8A90AE',
+  divider: '#DDE1F0',
+  muted: '#565C7A',
+  success: '#1F6B45',
+  error: '#B3261E',
 };
 
 export const SP = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 48 };
-export const R = { sm: 0, md: 0, lg: 4, pill: 999 };
 
+// One family per weight: native platforms cannot synthesise weights reliably.
 export const F = {
-  display: 'serif' as const, // Cormorant fallback
-  body: 'System' as const,
+  regular: 'FamiljenGrotesk_400Regular',
+  medium: 'FamiljenGrotesk_500Medium',
+  bold: 'FamiljenGrotesk_700Bold',
 };
+
+export const WIDE = 900;
 
 export const CATEGORIES = ['all', 'tops', 'bottoms', 'dresses', 'outerwear', 'shoes', 'accessories'];

@@ -1,4 +1,7 @@
-import { matchOutfit, localAdvice } from './local-stylist';
+import { matchOutfit, listPieces, localAdvice, improveOutfit, MatchOptions } from './local-stylist';
+import { wearCounts } from './wear';
+import type { Fit } from './mannequin-fit';
+export type { OutfitTip, Weather, MatchOptions } from './local-stylist';
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { storage } from './utils/storage';
@@ -6,7 +9,7 @@ import { localDb, saveImage, WardrobeItem, Outfit, ChatMessage, ColorAnalysis } 
 
 export type { WardrobeItem, Outfit, ChatMessage, ColorAnalysis };
 
-export type ClothingSuggestion = { category: string | null; color: string; tags: string[]; needs_bottom: boolean; confidence: number; needs_review: boolean };
+export type ClothingSuggestion = { category: string | null; color: string; tags: string[]; needs_bottom: boolean; confidence: number; needs_review: boolean; guesses?: Record<string, string> };
 
 const BASE = process.env.EXPO_PUBLIC_BACKEND_URL || 'http://localhost:8000';
 
@@ -116,6 +119,25 @@ async function hydrateOutfit(o: Outfit): Promise<Outfit> {
   return { ...o, items: found.filter((i): i is WardrobeItem => !!i) };
 }
 
+// Two views asking for the same piece share one request.
+const cutting = new Map<string, Promise<{ uri: string; fit: Fit }>>();
+
+async function storeCutout(item: WardrobeItem, image_b64: string, enhance: boolean, ironed: boolean): Promise<{ uri: string; fit: Fit }> {
+  let response: Response;
+  try {
+    response = await timedFetch(`${BASE}/api/photos/cutout`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64, enhance }),
+    });
+  } catch { throw new Error('Cannot reach the local photo service. Start the Python backend.'); }
+  if (!response.ok) throw await extractError(response);
+  const made: { image_b64: string; fit: Fit } = await response.json();
+  const uri = await saveImage(made.image_b64, 'cutout');
+  const fit = { ...made.fit, ironed };
+  // The photo may have been replaced while this was running.
+  if ((await localDb.getItem(item.id))?.image_path === item.image_path) await localDb.updateWardrobe(item.id, { cutout_path: uri, cutout_fit: fit });
+  return { uri, fit };
+}
+
 export const api = {
   // Key & Settings
   getApiKey: async () => await storage.secureGet(SECURE_KEY, null),
@@ -126,6 +148,111 @@ export const api = {
     return s ? JSON.parse(s) : { provider: 'anthropic', model: 'claude-3-5-sonnet-20240620' };
   },
   saveSettings: async (s: AISettings) => await storage.setItem(SETTINGS_KEY, JSON.stringify(s)),
+
+  // Opt-in: the backend sends the photo to a free Hugging Face demo, or Gemini if configured.
+  reshapeStatus: async (): Promise<{ configured: boolean; paid: boolean; provider?: string }> => {
+    try { const r = await timedFetch(`${BASE}/api/photos/reshape/status`, {}); return r.ok ? await r.json() : { configured: false, paid: false }; }
+    catch { return { configured: false, paid: false }; }
+  },
+  reshapePhoto: async (image_b64: string, look: 'flat' | 'held' | 'ghost', instruction?: string, piece: { category?: string; tags?: string[] } = {}): Promise<string> => {
+    let response: Response;
+    try {
+      response = await timedFetch(`${BASE}/api/photos/reshape`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_b64, look, instruction, category: piece.category || undefined, tags: (piece.tags || []).slice(0, 30) }),
+      });
+    } catch {
+      throw new Error('Cannot reach the backend, or the photo service took too long. Try again.');
+    }
+    if (!response.ok) throw await extractError(response);
+    const result = await response.json();
+    if (result.different_garment) throw new Error('The AI turned this into a different piece, so we kept your photo. Check the type is right, then try again.');
+    return result.image_b64;
+  },
+
+  /**
+   * Automatic enhance: AI shop photo when allowed and possible, otherwise the offline one.
+   * `reason` says why the AI picture was not used.
+   */
+  autoEnhance: async (image_b64: string, piece: { category?: string; tags?: string[] }, online: boolean): Promise<{ b64: string; made: 'enhanced' | 'redrawn'; reason?: string }> => {
+    let reason: string | undefined;
+    if (online && piece.category) {
+      try { return { b64: await api.reshapePhoto(image_b64, 'ghost', undefined, piece), made: 'redrawn' }; }
+      catch (e: any) { reason = e?.message || 'The AI service did not answer.'; }
+    }
+    return { b64: await api.enhancePhoto(image_b64), made: 'enhanced', reason };
+  },
+  getAutoAI: async () => (await storage.getItem('auto_ai_enhance', null)) !== 'off',
+  setAutoAI: async (on: boolean) => { await storage.setItem('auto_ai_enhance', on ? 'on' : 'off'); },
+
+  // Offline: softens creases on the real photo, nothing is redrawn.
+  enhancePhoto: async (image_b64: string): Promise<string> => {
+    let response: Response;
+    try {
+      response = await timedFetch(`${BASE}/api/photos/enhance`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64 }),
+      });
+    } catch { throw new Error('Cannot reach the local photo service. Start the Python backend.'); }
+    if (!response.ok) throw await extractError(response);
+    return (await response.json()).image_b64;
+  },
+
+  // Offline exposure and sharpness repair on the local backend.
+  fixLighting: async (image_b64: string): Promise<string> => {
+    let response: Response;
+    try {
+      response = await timedFetch(`${BASE}/api/photos/fix-lighting`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64 }),
+      });
+    } catch { throw new Error('Cannot reach the local photo service. Start the Python backend.'); }
+    if (!response.ok) throw await extractError(response);
+    return (await response.json()).image_b64;
+  },
+  /** Turns a finished photo; positive is clockwise. */
+  rotatePhoto: async (image_b64: string, degrees: number): Promise<string> => {
+    let response: Response;
+    try {
+      response = await timedFetch(`${BASE}/api/photos/rotate`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64, degrees }),
+      });
+    } catch { throw new Error('Cannot reach the local photo service. Start the Python backend.'); }
+    if (!response.ok) throw await extractError(response);
+    return (await response.json()).image_b64;
+  },
+  itemPhoto: async (item: WardrobeItem): Promise<string> => (await itemToPayload(item)).image_b64,
+  /** Saves an enhanced photo; the first real photo stays available as original_path. */
+  setItemPhoto: async (item: WardrobeItem, image_b64: string): Promise<void> => {
+    const image_path = await saveImage(image_b64, 'wardrobe');
+    await localDb.updateWardrobe(item.id, { image_path, original_path: item.original_path || item.image_path });
+  },
+  restoreItemPhoto: async (item: WardrobeItem): Promise<void> => {
+    if (item.original_path) await localDb.updateWardrobe(item.id, { image_path: item.original_path, original_path: null });
+  },
+
+  /** Transparent cutout for the mannequin. Made once by the local backend, then kept with the piece. */
+  cutout: (item: WardrobeItem): Promise<{ uri: string; fit: Fit }> => {
+    // Cutouts made before the bodice was measured are made again.
+    if (item.cutout_path && item.cutout_fit?.bodice) return Promise.resolve({ uri: item.cutout_path, fit: item.cutout_fit });
+    const key = `${item.id}|${item.image_path}`;
+    const running = cutting.get(key);
+    if (running) return running;
+    const work = (async () => {
+      const { image_b64 } = await itemToPayload(item);
+      return storeCutout(item, image_b64, !item.original_path, false);
+    })().finally(() => cutting.delete(key));
+    cutting.set(key, work);
+    return work;
+  },
+
+  /** Opt-in: AI makes an ironed shop picture, shown on the mannequin and in the closet. image_path stays the real photo. */
+  ironForMannequin: async (item: WardrobeItem): Promise<{ uri: string; fit: Fit }> => {
+    const { image_b64 } = await itemToPayload(item);
+    return storeCutout(item, await api.reshapePhoto(image_b64, 'ghost', undefined, item), false, true);
+  },
+  /** Keeps a finished AI picture as the piece's shop photo, with the real photo underneath. */
+  setShopPhoto: async (item: WardrobeItem, image_b64: string): Promise<void> => { await storeCutout(item, image_b64, false, true); },
+  /** Back to the real photo everywhere. */
+  dropShopPhoto: (item: WardrobeItem) => localDb.updateWardrobe(item.id, { cutout_path: null, cutout_fit: null }),
 
   // Local Python computer vision. Does not need an AI key or a paid service.
   classifyPhoto: async (image_b64: string): Promise<ClothingSuggestion> => {
@@ -141,35 +268,37 @@ export const api = {
     return response.json();
   },
 
-  cleanProductPhoto: async (image_b64: string, model: 'isnet-general-use' | 'birefnet-general-lite' = 'isnet-general-use'): Promise<string> => {
+  cleanProductPhoto: async (image_b64: string, model: 'isnet-general-use' | 'birefnet-general-lite' = 'birefnet-general-lite', smoothWrinkles = false, onCropped?: (cropped: boolean) => void): Promise<string> => {
     let response: Response;
     try {
       response = await timedFetch(`${BASE}/api/photos/cleanup`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image_b64, model }),
+        body: JSON.stringify({ image_b64, model, smooth_wrinkles: smoothWrinkles }),
       });
     } catch {
       throw new Error('Cannot reach local photo cleanup, or it timed out. Start the Python backend; the first run downloads a model. You can also disable cleanup.');
     }
     if (!response.ok) throw await extractError(response);
     const result = await response.json();
+    onCropped?.(!!result.cropped);
     return result.image_b64;
   },
 
   // Wardrobe
   listWardrobe: (category?: string) => localDb.listWardrobe(category),
   getItem: (id: string) => localDb.getItem(id),
-  addWardrobe: async (image_b64: string, manual?: { category: string; color: string; tags: string[]; needs_bottom: boolean }, cleanup = false, preservePhoto = false): Promise<WardrobeItem> => {
+  addWardrobe: async (image_b64: string, manual?: { category: string; color: string; tags: string[]; needs_bottom: boolean }, cleanup = false, preservePhoto = false, original_b64?: string): Promise<WardrobeItem> => {
     if (cleanup) image_b64 = await api.cleanProductPhoto(image_b64);
+    const original_path = original_b64 ? await saveImage(original_b64, 'wardrobe') : null;
     if (manual) {
       const image_path = await saveImage(image_b64, 'wardrobe');
-      return localDb.addWardrobe({ ...manual, image_path });
+      return localDb.addWardrobe({ ...manual, image_path, original_path });
     }
     const meta = await callAI<{image_b64: string, category: string, color: string, tags: string[], needs_bottom: boolean}>('/ai/process-item', { image_b64 });
     const image_path = await saveImage(cleanup || preservePhoto ? image_b64 : meta.image_b64, 'wardrobe');
-    return await localDb.addWardrobe({ ...meta, image_path });
+    return await localDb.addWardrobe({ ...meta, image_path, original_path });
   },
-  updateWardrobe: (id: string, fields: { category?: string; color?: string; tags?: string[]; needs_bottom?: boolean }) =>
+  updateWardrobe: (id: string, fields: { category?: string; color?: string; tags?: string[]; needs_bottom?: boolean; price?: number | null }) =>
     localDb.updateWardrobe(id, fields),
   deleteWardrobe: (id: string) => localDb.deleteWardrobe(id),
 
@@ -179,11 +308,11 @@ export const api = {
     const o = await localDb.getOutfit(id);
     return o ? hydrateOutfit(o) : null;
   },
-  generateOutfit: async (occasion: string = 'casual everyday', style_note?: string, trend_aware = false): Promise<Outfit> => {
+  generateOutfit: async (occasion: string = 'casual everyday', style_note?: string, trend_aware = false, options: MatchOptions = {}): Promise<Outfit> => {
     const items = await localDb.listWardrobe();
     if (!trend_aware) {
       const history = await localDb.listOutfits();
-      const { chosen, rationale } = matchOutfit(items, occasion, style_note, history.map(o => o.item_ids));
+      const { chosen, rationale } = matchOutfit(items, occasion, style_note, history.map(o => o.item_ids), { wears: wearCounts(history), ...options });
       const outfit = await localDb.addOutfit({ item_ids: chosen.map(i => i.id), occasion, rationale, flatlay_path: '', tryon_path: '', saved: false, trend: false });
       return { ...outfit, items: chosen };
     }
@@ -203,6 +332,15 @@ export const api = {
       trend: !!res.trend_aware,
     });
   },
+  /** Picks a look without saving it. */
+  suggestLook: async (occasion: string, options: MatchOptions = {}): Promise<WardrobeItem[]> =>
+    matchOutfit(await localDb.listWardrobe(), occasion, '', [], { wears: wearCounts(await localDb.listOutfits()), ...options }).chosen,
+  createOutfit: async (items: WardrobeItem[], occasion: string, tucked = false): Promise<Outfit> => {
+    const created = await localDb.addOutfit({ item_ids: items.map(i => i.id), occasion, rationale: `${listPieces(items)}.`, flatlay_path: '', tryon_path: '', saved: true, trend: false, tucked });
+    return { ...created, items };
+  },
+  setOutfitDates: (id: string, dates: string[]) => localDb.setOutfitDates(id, dates),
+  wearCounts: async () => wearCounts(await localDb.listOutfits()),
   tryOn: async (outfit_id: string, selfie_b64?: string): Promise<Outfit> => {
     const outfit = await localDb.getOutfit(outfit_id);
     if (!outfit) throw new Error('Outfit not found');
@@ -215,6 +353,15 @@ export const api = {
     const tryon_path = await saveImage(res.tryon_b64, 'tryon');
     await localDb.updateOutfitTryon(outfit_id, tryon_path);
     return hydrateOutfit({ ...outfit, tryon_path });
+  },
+  improveOutfit: async (o: Outfit) => improveOutfit(o.items || [], await localDb.listWardrobe(), o.occasion || ''),
+  /** Builds a new look with the tip applied (swap replaces the same category, add appends). */
+  applyTip: async (o: Outfit, itemId: string): Promise<Outfit> => {
+    const piece = await localDb.getItem(itemId);
+    if (!piece) throw new Error('That piece is no longer in your closet.');
+    const items = (o.items || []).filter(i => i.category !== piece.category).concat(piece);
+    const created = await localDb.addOutfit({ item_ids: items.map(i => i.id), occasion: o.occasion, rationale: `${listPieces(items)}.`, flatlay_path: '', tryon_path: '', saved: false, trend: false });
+    return { ...created, items };
   },
   saveOutfit: (id: string) => localDb.saveOutfit(id),
   deleteOutfit: (id: string) => localDb.deleteOutfit(id),

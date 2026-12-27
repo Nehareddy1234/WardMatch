@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
+import { Txt } from './ui';
 import { C, SP } from './theme';
 
 type Toast = { message: string; kind: 'error' | 'success' };
@@ -36,7 +37,7 @@ export function ToastHost() {
   return (
     <View style={s.wrap} pointerEvents="none">
       <View style={[s.toast, toast.kind === 'success' ? s.success : s.errorBg]} testID="toast">
-        <Text style={s.text} numberOfLines={3}>{toast.message}</Text>
+        <Txt kind="small" color={C.onSurfaceInverse} style={{ textAlign: 'center' }} numberOfLines={3}>{toast.message}</Txt>
       </View>
     </View>
   );
@@ -44,8 +45,7 @@ export function ToastHost() {
 
 const s = StyleSheet.create({
   wrap: { position: 'absolute', left: 0, right: 0, bottom: 96, alignItems: 'center', zIndex: 999, elevation: 10 },
-  toast: { maxWidth: '88%', paddingHorizontal: SP.lg, paddingVertical: SP.md, borderWidth: 1 },
-  errorBg: { backgroundColor: '#FBF3F3', borderColor: C.error },
-  success: { backgroundColor: '#F1F5F2', borderColor: C.success },
-  text: { color: C.onSurface, fontSize: 13, lineHeight: 18, textAlign: 'center' },
+  toast: { maxWidth: '88%', paddingHorizontal: SP.lg, paddingVertical: SP.md, borderRadius: 8 },
+  errorBg: { backgroundColor: C.error },
+  success: { backgroundColor: C.success },
 });

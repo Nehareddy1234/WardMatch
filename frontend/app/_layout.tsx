@@ -1,10 +1,14 @@
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
-import { View, ActivityIndicator, Platform } from 'react-native';
+import { View, ActivityIndicator } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { useFonts } from 'expo-font';
+import { FamiljenGrotesk_400Regular } from '@expo-google-fonts/familjen-grotesk/400Regular';
+import { FamiljenGrotesk_500Medium } from '@expo-google-fonts/familjen-grotesk/500Medium';
+import { FamiljenGrotesk_700Bold } from '@expo-google-fonts/familjen-grotesk/700Bold';
 import { useIconFonts } from '@/src/hooks/use-icon-fonts';
 import { SettingsProvider, useSettings } from '@/src/settings';
 import { ToastHost } from '@/src/toast';
@@ -24,17 +28,19 @@ function RootGate() {
       </View>
     );
   }
-  return <View style={{ flex: 1, width: '100%', maxWidth: Platform.OS === 'web' ? 720 : undefined, alignSelf: 'center' }}><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.surface } }} /></View>;
+  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.surface } }} />;
 }
 
 export default function RootLayout() {
-  const [loaded, error] = useIconFonts();
+  const [iconsLoaded, iconsError] = useIconFonts();
+  const [textLoaded, textError] = useFonts({ FamiljenGrotesk_400Regular, FamiljenGrotesk_500Medium, FamiljenGrotesk_700Bold });
+  const ready = (iconsLoaded || !!iconsError) && (textLoaded || !!textError);
 
   useEffect(() => {
-    if (loaded || error) SplashScreen.hideAsync();
-  }, [loaded, error]);
+    if (ready) SplashScreen.hideAsync();
+  }, [ready]);
 
-  if (!loaded && !error) return null;
+  if (!ready) return null;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>

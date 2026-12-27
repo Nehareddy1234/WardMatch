@@ -99,20 +99,60 @@ def rank_prediction(logits: np.ndarray, labels: list[tuple[str, str]]) -> dict:
     return {"category": None if category == "unknown" else category,
             "tags": [] if category == "unknown" else [subtype],
             "needs_bottom": category in ("tops", "outerwear"),
-            "confidence": round(score, 3), "needs_review": uncertain}
+            "confidence": round(score, 3), "needs_review": uncertain,
+            # Best name within each category, for when the person picks a different one.
+            "guesses": {c: labels[max((i for i, pair in enumerate(labels) if pair[0] == c), key=lambda i: scores[i])][1]
+                        for c in categories if c != "unknown"},
+            "scores": {c: round(float(p), 3) for c, p in zip(categories, probabilities)}}
+
+
+def _views(image: Image.Image) -> list[Image.Image]:
+    """The photo, the garment close up, and with a margin, each also mirrored.
+
+    One framing alone can flip a close call: a skirt was read as a sweater only
+    because of how much white surrounded it.
+    """
+    image = ImageOps.exif_transpose(image).convert("RGB")
+    image.thumbnail((700, 700))
+    ys, xs = np.nonzero(np.asarray(image).min(axis=2) < 235)
+    if len(xs) < 50:
+        return [image]
+    close = image.crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
+    framed = ImageOps.expand(close, int(max(close.size) * .12), "white")
+    views = [image, close, framed]
+    return views + [ImageOps.mirror(view) for view in views]
+
+
+def _score(image: Image.Image) -> tuple[np.ndarray, list[tuple[str, str]]]:
+    with _lock:
+        session, tokens, labels, config = _model()
+        mean, std = (np.asarray(config[key], dtype=np.float32) for key in ("image_mean", "image_std"))
+        # Pad to square before CLIP's center crop so long garments remain visible.
+        batch = [((np.asarray(ImageOps.pad(view, (224, 224), method=Image.Resampling.BICUBIC, color="white"), dtype=np.float32)
+                   * config["rescale_factor"] - mean) / std).transpose(2, 0, 1) for view in _views(image)]
+        feeds = {**tokens, "pixel_values": np.stack(batch).astype(np.float32)}
+        feeds = {spec.name: feeds[spec.name] for spec in session.get_inputs()}
+        outputs = dict(zip([out.name for out in session.get_outputs()], session.run(None, feeds)))
+        return outputs["logits_per_image"].mean(axis=0), labels
 
 
 def classify_clothing(image: Image.Image) -> dict:
-    with _lock:
-        session, tokens, labels, config = _model()
-        # Pad to square before CLIP's center crop so long garments remain visible.
-        square = ImageOps.pad(ImageOps.exif_transpose(image).convert("RGB"), (224, 224),
-                              method=Image.Resampling.BICUBIC, color="white")
-        pixels = np.asarray(square, dtype=np.float32) * config["rescale_factor"]
-        pixels = (pixels - np.asarray(config["image_mean"], dtype=np.float32)) / np.asarray(config["image_std"], dtype=np.float32)
-        feeds = {**tokens, "pixel_values": pixels.transpose(2, 0, 1)[None].astype(np.float32)}
-        feeds = {spec.name: feeds[spec.name] for spec in session.get_inputs()}
-        outputs = dict(zip([out.name for out in session.get_outputs()], session.run(None, feeds)))
-        result = rank_prediction(outputs["logits_per_image"], labels)
-        result["color"] = dominant_color(image)
-        return result
+    result = rank_prediction(*_score(image))
+    result["color"] = dominant_color(image)
+    return result
+
+
+_FAMILY = {"tops": "upper", "dresses": "upper", "outerwear": "upper"}
+
+
+def is_different_garment(result: dict, expected: str) -> bool:
+    """True when a generated photo clearly shows another kind of garment.
+
+    Tops, dresses and outerwear overlap (a kurti can be either), so only a
+    change between families counts, e.g. a skirt that grew sleeves.
+    """
+    scores = result["scores"]
+    family = lambda c: _FAMILY.get(c, c)
+    same = sum(v for c, v in scores.items() if family(c) == family(expected))
+    other = max((v for c, v in scores.items() if family(c) != family(expected) and c != "unknown"), default=0)
+    return other > .4 and same < .3

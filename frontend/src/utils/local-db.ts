@@ -1,3 +1,4 @@
+import type { Fit } from '../mannequin-fit';
 import * as SQLite from 'expo-sqlite';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
@@ -7,10 +8,17 @@ const DB_NAME = 'wardmatch.db';
 export type WardrobeItem = {
   id: string;
   image_path: string;
+  /** The photo before enhancement, kept so the user can go back. */
+  original_path?: string | null;
   category: string;
   color: string;
   tags: string[];
   needs_bottom: boolean;
+  /** What it cost, for cost per wear. */
+  price?: number | null;
+  /** Transparent version of image_path for the mannequin; cleared when the photo changes. */
+  cutout_path?: string | null;
+  cutout_fit?: Fit | null;
   created_at: string;
 };
 
@@ -23,6 +31,9 @@ export type Outfit = {
   tryon_path: string;
   saved: boolean;
   trend: boolean;
+  /** Local days (YYYY-MM-DD) it was worn or is planned for. */
+  dates?: string[];
+  tucked?: boolean;
   created_at: string;
   items?: WardrobeItem[];
 };
@@ -102,8 +113,21 @@ async function openDb() {
   } catch {
     // Column already exists.
   }
+  // Migration for wardrobes created before enhanced photos kept their original.
+  try {
+    await db.execAsync('ALTER TABLE wardrobe ADD COLUMN original_path TEXT');
+  } catch {
+    // Column already exists.
+  }
+  // Mannequin cutouts, prices and wear dates.
+  for (const column of ['wardrobe ADD COLUMN price REAL', 'wardrobe ADD COLUMN cutout_path TEXT', 'wardrobe ADD COLUMN cutout_fit TEXT', 'outfits ADD COLUMN dates TEXT', 'outfits ADD COLUMN tucked INTEGER DEFAULT 0']) {
+    try { await db.execAsync(`ALTER TABLE ${column}`); } catch { /* Column already exists. */ }
+  }
   return db;
 }
+
+const toItem = (r: any): WardrobeItem => ({ ...r, tags: JSON.parse(r.tags), needs_bottom: !!r.needs_bottom, cutout_fit: r.cutout_fit ? JSON.parse(r.cutout_fit) : null });
+const toOutfit = (r: any): Outfit => ({ ...r, item_ids: JSON.parse(r.item_ids), saved: !!r.saved, trend: !!r.trend, tucked: !!r.tucked, dates: r.dates ? JSON.parse(r.dates) : [] });
 
 export async function saveImage(base64: string, namePrefix: string): Promise<string> {
   if (Platform.OS === 'web') {
@@ -128,8 +152,8 @@ export const localDb = {
     const id = uuid();
     const created_at = new Date().toISOString();
     await db.runAsync(
-      'INSERT INTO wardrobe (id, image_path, category, color, tags, needs_bottom, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [id, item.image_path, item.category, item.color, JSON.stringify(item.tags), item.needs_bottom ? 1 : 0, created_at]
+      'INSERT INTO wardrobe (id, image_path, category, color, tags, needs_bottom, created_at, original_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, item.image_path, item.category, item.color, JSON.stringify(item.tags), item.needs_bottom ? 1 : 0, created_at, item.original_path ?? null]
     );
     return { id, created_at, ...item };
   },
@@ -143,28 +167,36 @@ export const localDb = {
     }
     query += ' ORDER BY created_at DESC';
     const rows = await db.getAllAsync<any>(query, params);
-    return rows.map(r => ({
-      ...r,
-      tags: JSON.parse(r.tags),
-      needs_bottom: !!r.needs_bottom
-    }));
+    return rows.map(toItem);
   },
   getItem: async (id: string): Promise<WardrobeItem | null> => {
     const db = await initDb();
     const row = await db.getFirstAsync<any>('SELECT * FROM wardrobe WHERE id = ?', [id]);
-    return row ? { ...row, tags: JSON.parse(row.tags), needs_bottom: !!row.needs_bottom } : null;
+    return row ? toItem(row) : null;
   },
-  updateWardrobe: async (id: string, fields: { category?: string; color?: string; tags?: string[]; needs_bottom?: boolean }) => {
+  updateWardrobe: async (id: string, fields: { category?: string; color?: string; tags?: string[]; needs_bottom?: boolean; image_path?: string; original_path?: string | null; price?: number | null; cutout_path?: string | null; cutout_fit?: Fit | null }) => {
     const db = await initDb();
+    if (fields.image_path) fields = { cutout_path: null, cutout_fit: null, ...fields };
     const sets: string[] = [];
     const params: any[] = [];
     if (fields.category !== undefined) { sets.push('category = ?'); params.push(fields.category); }
     if (fields.color !== undefined) { sets.push('color = ?'); params.push(fields.color); }
     if (fields.tags !== undefined) { sets.push('tags = ?'); params.push(JSON.stringify(fields.tags)); }
     if (fields.needs_bottom !== undefined) { sets.push('needs_bottom = ?'); params.push(fields.needs_bottom ? 1 : 0); }
+    if (fields.image_path !== undefined) { sets.push('image_path = ?'); params.push(fields.image_path); }
+    if (fields.original_path !== undefined) { sets.push('original_path = ?'); params.push(fields.original_path); }
+    if (fields.price !== undefined) { sets.push('price = ?'); params.push(fields.price); }
+    if (fields.cutout_path !== undefined) { sets.push('cutout_path = ?'); params.push(fields.cutout_path); }
+    if (fields.cutout_fit !== undefined) { sets.push('cutout_fit = ?'); params.push(fields.cutout_fit && JSON.stringify(fields.cutout_fit)); }
     if (sets.length === 0) return;
+    const old = await db.getFirstAsync<any>('SELECT * FROM wardrobe WHERE id = ?', [id]);
     params.push(id);
     await db.runAsync(`UPDATE wardrobe SET ${sets.join(', ')} WHERE id = ?`, params);
+    // Delete replaced photo files, but never one the item still uses.
+    const now = await db.getFirstAsync<any>('SELECT * FROM wardrobe WHERE id = ?', [id]);
+    for (const path of [old?.image_path, old?.original_path, old?.cutout_path]) {
+      if (path && now && ![now.image_path, now.original_path, now.cutout_path].includes(path)) await removeImage(path);
+    }
   },
   deleteWardrobe: async (id: string) => {
     const db = await initDb();
@@ -175,6 +207,8 @@ export const localDb = {
       for (const o of affected) await db.runAsync("UPDATE outfits SET item_ids = ?, flatlay_path = '', tryon_path = '', trend = 0, rationale = ? WHERE id = ?", [JSON.stringify(JSON.parse(o.item_ids).filter((x: string) => x !== id)), 'A piece was deleted from this look. Review the remaining pieces or create a new outfit.', o.id]);
     });
     await removeImage(item?.image_path);
+    await removeImage(item?.original_path ?? undefined);
+    await removeImage(item?.cutout_path ?? undefined);
     for (const o of affected) { await removeImage(o.flatlay_path); await removeImage(o.tryon_path); }
   },
   // Outfits
@@ -183,24 +217,28 @@ export const localDb = {
     const id = uuid();
     const created_at = new Date().toISOString();
     await db.runAsync(
-        'INSERT INTO outfits (id, item_ids, occasion, rationale, flatlay_path, tryon_path, saved, trend, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [id, JSON.stringify(outfit.item_ids), outfit.occasion, outfit.rationale, outfit.flatlay_path, outfit.tryon_path, outfit.saved ? 1 : 0, outfit.trend ? 1 : 0, created_at]
+        'INSERT INTO outfits (id, item_ids, occasion, rationale, flatlay_path, tryon_path, saved, trend, created_at, tucked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [id, JSON.stringify(outfit.item_ids), outfit.occasion, outfit.rationale, outfit.flatlay_path, outfit.tryon_path, outfit.saved ? 1 : 0, outfit.trend ? 1 : 0, created_at, outfit.tucked ? 1 : 0]
     );
     return { id, created_at, ...outfit };
   },
   listOutfits: async (): Promise<Outfit[]> => {
     const db = await initDb();
     const rows = await db.getAllAsync<any>('SELECT * FROM outfits ORDER BY created_at DESC');
-    return rows.map(r => ({ ...r, item_ids: JSON.parse(r.item_ids), saved: !!r.saved, trend: !!r.trend }));
+    return rows.map(toOutfit);
   },
   getOutfit: async (id: string): Promise<Outfit | null> => {
     const db = await initDb();
     const row = await db.getFirstAsync<any>('SELECT * FROM outfits WHERE id = ?', [id]);
-    return row ? { ...row, item_ids: JSON.parse(row.item_ids), saved: !!row.saved, trend: !!row.trend } : null;
+    return row ? toOutfit(row) : null;
   },
   saveOutfit: async (id: string) => {
     const db = await initDb();
     await db.runAsync('UPDATE outfits SET saved = 1 WHERE id = ?', [id]);
+  },
+  setOutfitDates: async (id: string, dates: string[]) => {
+    const db = await initDb();
+    await db.runAsync('UPDATE outfits SET dates = ? WHERE id = ?', [JSON.stringify(dates), id]);
   },
   updateOutfitTryon: async (id: string, tryon_path: string) => {
     const db = await initDb();

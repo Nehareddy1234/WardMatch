@@ -118,9 +118,9 @@ async function recognise(image) {
 }
 
 // ---- the free AI redraw
-async function askSpace(png, prompt) {
+async function askSpace(png, prompt, token) {
   const signal = AbortSignal.timeout(180000);
-  const get = async (path, options) => { const r = await fetch(SPACE + path, { ...options, signal }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; };
+  const get = async (path, options) => { const r = await fetch(SPACE + path, { ...options, signal, headers: { ...options?.headers, ...(token && { Authorization: `Bearer ${token}` }) } }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; };
   const config = await (await get('/config')).json();
   const call = config.dependencies.find(d => d.api_name === 'generate');
   if (!call) throw new Error('changed');
@@ -158,7 +158,15 @@ const jobs = {
     // Cloth running along a photo edge means part of it is missing.
     const along = (n, at) => { let hit = 0; for (let i = 0; i < n; i++) if (data[at(i) * 4 + 3] > 127) hit++; return hit / n > .04; };
     const cropped = along(w, i => i) || along(w, i => (h - 1) * w + i) || along(h, i => i * w) || along(h, i => i * w + w - 1);
-    const { canvas } = trim(pic), N = 1200, k = N * .86 / Math.max(canvas.width, canvas.height), out = surface(N, N, true);
+    let { canvas } = trim(pic);
+    const flat = pixels({ canvas, ctx: canvas.getContext('2d') });
+    const angle = M.tilt(Uint8Array.from({ length: flat.width * flat.height }, (_, i) => flat.data[i * 4 + 3]), flat.width, flat.height);
+    if (angle) {
+      const side = Math.ceil(Math.hypot(canvas.width, canvas.height)), up = surface(side, side);
+      up.ctx.translate(side / 2, side / 2); up.ctx.rotate(angle * Math.PI / 180); up.ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+      ({ canvas } = trim(pixels(up)));
+    }
+    const N = 1200, k = N * .86 / Math.max(canvas.width, canvas.height), out = surface(N, N, true);
     out.ctx.drawImage(canvas, (N - canvas.width * k) / 2, (N - canvas.height * k) / 2, canvas.width * k, canvas.height * k);
     return { image_b64: await jpeg(out.canvas), cropped };
   },
@@ -189,12 +197,12 @@ const jobs = {
     out.ctx.translate(w / 2, h / 2); out.ctx.rotate(degrees * Math.PI / 180); out.ctx.drawImage(s.canvas, -w / 2, -h / 2);
     return { image_b64: await jpeg(out.canvas) };
   },
-  async redraw({ image, prompt, category, refining }) {
+  async redraw({ image, prompt, category, refining, token }) {
     // Redrawing the photo here also drops hidden data such as where it was taken.
     const source = draw(await open(image), 1024), png = await source.canvas.convertToBlob({ type: 'image/png' });
     let made;
     for (let go = 0; !made; go++) {
-      try { made = await askSpace(png, prompt); } catch (e) {
+      try { made = await askSpace(png, prompt, token); } catch (e) {
         const text = String(e?.message || e);
         if (/quota|exceeded/i.test(text)) {
           const wait = text.match(/in (\d+):(\d\d):\d\d/);

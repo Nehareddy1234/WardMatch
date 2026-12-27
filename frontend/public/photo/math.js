@@ -76,6 +76,53 @@ export function keepParts(alpha, w, h) {
   return alpha.map((a, i) => label[i] && sizes[label[i]] >= least ? a : 0);
 }
 
+/** Removes hairlines such as floor-tile joints stuck to the garment; straps are wider and stay. */
+export function dropThreads(alpha, w, h) {
+  const thick = dilate(erode(Uint8Array.from(alpha, a => a > 127 ? 1 : 0), w, h, 3), w, h, 6);
+  return alpha.map((a, i) => thick[i] ? a : 0);
+}
+
+/** Degrees to turn the picture (clockwise) so the garment hangs upright; 0 unless clearly tilted. */
+export function tilt(alpha, w, h, limit = 35) {
+  const k = Math.min(1, 160 / Math.max(w, h)), sw = Math.max(1, Math.round(w * k)), sh = Math.max(1, Math.round(h * k));
+  const small = Uint8Array.from({ length: sw * sh }, (_, i) => alpha[Math.min(h - 1, Math.floor((Math.floor(i / sw) + .5) / k)) * w + Math.min(w - 1, Math.floor((i % sw + .5) / k))] > 127 ? 1 : 0);
+  const side = Math.ceil(Math.hypot(sw, sh)) + 2, mid = side / 2, turned = new Int8Array(side * side);
+  // How well the garment mirrors onto itself. Parts whose mirror image is outside the photo are not compared.
+  const score = degrees => {
+    const c = Math.cos(degrees * Math.PI / 180), s = Math.sin(degrees * Math.PI / 180), centers = [], filled = [];
+    let total = 0;
+    for (let y = 0; y < side; y++) {
+      let a = -1, b = -1;
+      for (let x = 0; x < side; x++) {
+        const dx = x - mid, dy = y - mid, u = Math.floor(c * dx + s * dy + sw / 2), v = Math.floor(-s * dx + c * dy + sh / 2);
+        const value = u < 0 || v < 0 || u >= sw || v >= sh ? -1 : small[v * sw + u];
+        turned[y * side + x] = value;
+        if (value === 1) { total++; if (a < 0) a = x; b = x; }
+      }
+      if (a >= 0) { filled.push(y); centers.push((a + b) / 2); }
+    }
+    if (!total) return 0;
+    const n = filled.length, center = Math.round(2 * quantile(centers.slice(Math.floor(n * .2), Math.ceil(n * .85) + 1), .5));
+    let best = 0;
+    for (let twice = center - 16; twice <= center + 16; twice += 2) {
+      let both = 0, either = 0, seen = 0;
+      for (const y of filled) for (let x = 0; x < side; x++) {
+        const p = turned[y * side + x], q = twice - x >= 0 && twice - x < side ? turned[y * side + twice - x] : -1;
+        if (p < 0 || q < 0) continue;
+        seen += p; both += p & q; either += p | q;
+      }
+      if (seen >= .8 * total && both / either > best) best = both / either;
+    }
+    return best;
+  };
+  const level = score(0);
+  let rough = 0, top = level;
+  for (let a = -limit; a <= limit; a += 5) { const v = score(a); if (v > top) { top = v; rough = a; } }
+  let angle = rough;
+  for (let a = rough - 4; a <= rough + 4; a++) { const v = score(a); if (v > top) { top = v; angle = a; } }
+  return top - level < .04 ? 0 : angle;
+}
+
 /** Smallest box around everything visible, or null when there is nothing. */
 export function bounds(alpha, w, h) {
   let l = w, t = h, r = -1, b = -1, n = 0;
@@ -133,7 +180,7 @@ export function applyMask(pic, mask) {
   const { data, width: w, height: h } = pic;
   const alpha = Float32Array.from(mask, m => Math.min(1, Math.max(0, (m - .1) / .8)));
   borrowEdges(data, w, h, Uint8Array.from(alpha, a => a > .98 ? 1 : 0), i => alpha[i] < .98, 3);
-  const kept = keepParts(Uint8Array.from(alpha, a => Math.round(a * 255)), w, h);
+  const kept = keepParts(dropThreads(Uint8Array.from(alpha, a => Math.round(a * 255)), w, h), w, h);
   for (let i = 0; i < kept.length; i++) data[i * 4 + 3] = kept[i];
   return pic;
 }

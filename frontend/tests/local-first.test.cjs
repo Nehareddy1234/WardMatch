@@ -189,7 +189,7 @@ test('shop photos are shown without replacing the real one', () => {
 });
 test('photos are handled on the device when there is no photo service', async () => {
   const jobs = [], realFetch = global.fetch;
-  const make = serviceless => load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: {} }, './utils/local-db': {},
+  const make = serviceless => load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { getItem: async (_, d) => d } }, './utils/local-db': {},
     './photo-prompts': load('src/photo-prompts.ts'),
     './device-photos': { serviceless, devicePhotos: async (job, input) => { jobs.push([job, input]); return { image_b64: 'made-' + job, category: 'tops' }; } } }).api;
   try {
@@ -203,4 +203,32 @@ test('photos are handled on the device when there is no photo service', async ()
     await assert.rejects(make(false).cleanProductPhoto('p'), /No garment found/);
     assert.equal(jobs.length, 2);
   } finally { global.fetch = realFetch; }
+});
+test('waiting pieces get their shop photo later and stop at the daily limit', async () => {
+  const kept = new Map(), closet = new Map(['a', 'b', 'c'].map(id => [id, item(id, 'tops')])), sent = [];
+  let limit = 1;
+  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './photo-prompts': load('src/photo-prompts.ts'),
+    './utils/storage': { storage: { getItem: async (k, d) => kept.has(k) ? kept.get(k) : d, setItem: async (k, v) => { kept.set(k, v); return true; }, removeItem: async k => { kept.delete(k); return true; } } },
+    './utils/local-db': { saveImage: async b => 'data:' + b, localDb: { listWardrobe: async () => [...closet.values()], getItem: async id => closet.get(id), updateWardrobe: async (id, f) => { closet.set(id, { ...closet.get(id), ...f }); } } },
+    './device-photos': { serviceless: true, devicePhotos: async (job, input) => {
+      if (job === 'redraw') { if (sent.length >= limit) throw new Error("Today's free AI redraw limit is used up. Try again in about 2 h 5 min."); sent.push(input); }
+      return { image_b64: 'x', fit: { bodice: 1 } };
+    } } });
+  const finish = asked => api.finishShopPhotos(asked, () => {});
+  assert.equal(await finish(false), '', 'nothing is sent that was not waiting');
+  assert.equal(sent.length, 0);
+  await api.awaitShopPhoto('a'); await api.awaitShopPhoto('b');
+  assert.match(await finish(false), /limit/);
+  assert.deepEqual((await api.plainPieces()).map(i => i.id), ['b', 'c']);
+  limit = 9;
+  await finish(false);
+  assert.equal(sent.length, 1, 'waits until the limit resets');
+  kept.set('hf_token', 'hf_test'); kept.delete('shop_photo_retry_at');
+  await finish(false);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].token, 'hf_test');
+  await api.dropShopPhoto(closet.get('a'));
+  assert.deepEqual((await api.plainPieces()).map(i => i.id), ['c'], 'a piece switched back on purpose is left alone');
+  await finish(true);
+  assert.equal(sent.length, 3);
 });

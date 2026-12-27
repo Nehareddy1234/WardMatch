@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { View, StyleSheet, Image, ActivityIndicator, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import { useRouter } from 'expo-router';
 import { useSettings } from '@/src/settings';
 import { api } from '@/src/api';
 import { onPhotoProgress, serviceless } from '@/src/device-photos';
@@ -41,6 +42,7 @@ const photoUri = (b64: string) => `data:image/${b64.startsWith('iVBOR') ? 'png' 
 
 export default function AddItem() {
   const leave = useLeave();
+  const router = useRouter();
   const { hasKey } = useSettings();
   const [useAI, setUseAI] = useState(false);
   const [cleanup, setCleanup] = useState(true);
@@ -63,7 +65,7 @@ export default function AddItem() {
     try {
       const result = await api.autoEnhance(it.b64, { category, tags: !it.category ? [it.guesses?.[category || ''] || ''].filter(Boolean) : (it.tags || '').split(',').map(t => t.trim()).filter(Boolean) }, await api.getAutoAI());
       return { ...it, b64: result.b64, beforeEnhance: it.b64, autoMade: result.made, autoDone: true, enhancedAs: category,
-        enhanceNote: result.reason && `Brightened on this device instead. ${result.reason}` };
+        enhanceNote: result.reason && `This is only a cut-out for now. ${result.reason} Save it, and the closet makes the shop photo later.` };
     } catch (e: any) { return { ...it, autoDone: true, enhancedAs: category, enhanceNote: `Not enhanced. ${e?.message || ''}`.trim() }; }
   };
   // AI shop photo straight from the camera picture, or null when it could not be made.
@@ -223,6 +225,7 @@ export default function AddItem() {
         const saved = await api.addWardrobe(shop ? it.beforeEnhance! : it.b64, useAI ? undefined : { category: it.category!, color: it.color!.trim(), tags: (it.tags || '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean), needs_bottom: it.category === 'tops' || !!it.needs_bottom }, false, !!it.cleaned, shop ? undefined : it.beforeEnhance);
         // If the photo service stopped meanwhile, still keep the enhanced picture.
         if (shop) await api.setShopPhoto(saved, shop).catch(() => api.setItemPhoto(saved, shop));
+        else if (it.enhanceNote && await api.getAutoAI()) await api.awaitShopPhoto(saved.id);
         setItems(prev => prev.map((p, idx) => idx === i ? { ...p, status: 'done' } : p));
       } catch (e: any) {
         allSucceeded = false;
@@ -295,6 +298,7 @@ export default function AddItem() {
 
             {it.cleaned && it.cropped && !done && <Txt kind="small" color={C.muted}>Part of this piece was outside the photo, so its sides look cut off. Step back and retake it with floor showing all around.</Txt>}
             {!!it.enhanceNote && !done && <Txt kind="small" color={C.muted} testID={`add-item-enhance-note-${idx}`}>{it.enhanceNote}</Txt>}
+            {serviceless && !done && /limit/i.test(it.enhanceNote || '') && <TextButton label="Get more shop photos a day" disabled={locked} onPress={() => router.push('/ai-photos')} testID={`add-item-more-ai-${idx}`} />}
             {it.cleaned && !done && <EnhancePanel getPhoto={async () => it.b64} before={it.beforeEnhance}
               onChange={(b64, beforeEnhance, made) => update(idx, { b64, beforeEnhance, enhanceNote: undefined, ...(!beforeEnhance ? { autoMade: undefined } : made ? { autoMade: made } : {}) })} autoMade={it.autoMade} onBusy={setEnhancing} disabled={locked} category={it.category} tags={it.tags} typeOptional={useAI}
               showingBefore={showBefore === idx} onShowBefore={show => setShowBefore(show ? idx : null)} />}

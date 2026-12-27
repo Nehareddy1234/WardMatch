@@ -152,6 +152,14 @@ async function storeCutout(item: WardrobeItem, image_b64: string, enhance: boole
   return { uri, fit };
 }
 
+const HF_KEY = 'hf_token', RETRY_AT = 'shop_photo_retry_at', WAITING = 'shop_photo_waiting', KEEP_REAL = 'shop_photo_keep_real';
+const readList = async (key: string): Promise<string[]> => JSON.parse(await storage.getItem(key, null) || '[]');
+const editList = async (key: string, id: string, on: boolean) => {
+  const list = (await readList(key)).filter(i => i !== id);
+  await storage.setItem(key, JSON.stringify(on ? [...list, id] : list));
+};
+let finishing = false;
+
 export const api = {
   // Key & Settings
   getApiKey: async () => await storage.secureGet(SECURE_KEY, null),
@@ -171,11 +179,17 @@ export const api = {
     catch { return none; }
   },
   reshapePhoto: async (image_b64: string, look: 'flat' | 'held' | 'ghost', instruction?: string, piece: { category?: string; tags?: string[] } = {}): Promise<string> => {
+    const token = await storage.getItem(HF_KEY, null) || undefined;
     const tags = (piece.tags || []).slice(0, 30), category = piece.category || undefined;
     const result = await photoService<{ image_b64: string; different_garment?: boolean }>('reshape', { image_b64, look, instruction, category, tags },
-      devicePhotos && (() => devicePhotos!('redraw', { image: image_b64, category, refining: !!instruction,
+      devicePhotos && (() => devicePhotos!('redraw', { image: image_b64, category, refining: !!instruction, token,
         prompt: instruction ? refinePrompt(instruction, category, tags) : lookPrompt(look, category, tags) })),
-      'Cannot reach the backend, or the photo service took too long. Try again.');
+      'Cannot reach the backend, or the photo service took too long. Try again.').catch(async (e: any) => {
+      const message = String(e?.message || ''), wait = message.match(/about (\d+) h (\d+) min/);
+      // Remembered so waiting pieces do not keep asking until it resets.
+      if (/limit is used up/i.test(message)) await storage.setItem(RETRY_AT, Date.now() + (wait ? +wait[1] * 60 + +wait[2] + 1 : 180) * 60000);
+      throw e;
+    });
     if (result.different_garment) throw new Error('The AI turned this into a different piece, so we kept your photo. Check the type is right, then try again.');
     return result.image_b64;
   },
@@ -191,6 +205,53 @@ export const api = {
       catch (e: any) { reason = e?.message || 'The AI service did not answer.'; }
     }
     return { b64: await api.enhancePhoto(image_b64), made: 'enhanced', reason };
+  },
+  // The person's own free Hugging Face account, for more shop photos a day. Kept on this device only.
+  getHfKey: async (): Promise<string | null> => await storage.getItem(HF_KEY, null),
+  setHfKey: async (key: string | null): Promise<string> => {
+    let name = '';
+    if (key) {
+      let r: Response;
+      try { r = await timedFetch('https://huggingface.co/api/whoami-v2', { headers: { Authorization: `Bearer ${key}` } }, 20000); }
+      catch { throw new Error('Could not reach Hugging Face. Check your internet and try again.'); }
+      if (!r.ok) throw new Error('Hugging Face did not accept this key. Copy the whole key, starting with hf_.');
+      name = (await r.json()).name || '';
+    }
+    if (!await (key ? storage.setItem(HF_KEY, key) : storage.removeItem(HF_KEY))) throw new Error('Could not save the key.');
+    await storage.removeItem(RETRY_AT);
+    return name;
+  },
+
+  /** Marks a piece saved without its AI picture, so it is made later. */
+  awaitShopPhoto: (id: string) => editList(WAITING, id, true),
+  /** Pieces still shown as plain cut-outs, except those the person switched back on purpose. */
+  plainPieces: async (): Promise<WardrobeItem[]> => {
+    const keep = await readList(KEEP_REAL);
+    return (await localDb.listWardrobe()).filter(i => !i.cutout_fit?.ironed && !keep.includes(i.id));
+  },
+  /**
+   * Makes the shop photos that are due: the waiting ones by itself, every plain one when asked.
+   * Stops at the daily limit and returns why, or '' when finished or not due.
+   */
+  finishShopPhotos: async (asked: boolean, onStep: (left: number) => void): Promise<string> => {
+    if (finishing) return '';
+    if (!asked && (!await api.getAutoAI() || Date.now() < (await storage.getItem(RETRY_AT, 0) || 0))) return '';
+    finishing = true;
+    try {
+      const waiting = await readList(WAITING), due = (await api.plainPieces()).filter(i => asked || waiting.includes(i.id));
+      let problem = '';
+      for (const [n, item] of due.entries()) {
+        onStep(due.length - n);
+        try { await api.ironForMannequin(item); }
+        catch (e: any) {
+          problem = e?.message || 'The AI service did not answer.';
+          if (/different piece/.test(problem)) { await editList(WAITING, item.id, false); continue; } // trying again by itself would only waste the limit
+          await editList(WAITING, item.id, true);
+          break;
+        }
+      }
+      return problem;
+    } finally { finishing = false; onStep(0); }
   },
   getAutoAI: async () => (await storage.getItem('auto_ai_enhance', null)) !== 'off',
   setAutoAI: async (on: boolean) => { await storage.setItem('auto_ai_enhance', on ? 'on' : 'off'); },
@@ -236,12 +297,18 @@ export const api = {
   /** Opt-in: AI makes an ironed shop picture, shown on the mannequin and in the closet. image_path stays the real photo. */
   ironForMannequin: async (item: WardrobeItem): Promise<{ uri: string; fit: Fit }> => {
     const { image_b64 } = await itemToPayload(item);
-    return storeCutout(item, await api.reshapePhoto(image_b64, 'ghost', undefined, item), false, true);
+    const made = await storeCutout(item, await api.reshapePhoto(image_b64, 'ghost', undefined, item), false, true);
+    await editList(WAITING, item.id, false);
+    return made;
   },
   /** Keeps a finished AI picture as the piece's shop photo, with the real photo underneath. */
   setShopPhoto: async (item: WardrobeItem, image_b64: string): Promise<void> => { await storeCutout(item, image_b64, false, true); },
   /** Back to the real photo everywhere. */
-  dropShopPhoto: (item: WardrobeItem) => localDb.updateWardrobe(item.id, { cutout_path: null, cutout_fit: null }),
+  dropShopPhoto: async (item: WardrobeItem) => {
+    await editList(WAITING, item.id, false);
+    await editList(KEEP_REAL, item.id, true);
+    return localDb.updateWardrobe(item.id, { cutout_path: null, cutout_fit: null });
+  },
 
   // Local Python computer vision. Does not need an AI key or a paid service.
   classifyPhoto: async (image_b64: string): Promise<ClothingSuggestion> => {

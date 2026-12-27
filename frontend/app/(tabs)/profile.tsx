@@ -44,6 +44,7 @@ export default function Profile() {
         </>}
         <View style={{ marginTop: SP.xl, borderTopWidth: 1, borderTopColor: C.divider }}>
           <LinkRow icon="droplet" title="Your colours" sub={color?.season ? `Your season is ${color.season}` : 'Find the shades that suit you'} onPress={() => router.push('/color')} testID="profile-color-row" />
+          <LinkRow icon="star" title="Shop photos" sub="Connect a free account to make more each day" onPress={() => router.push('/ai-photos')} testID="profile-ai-photos-row" />
           <LinkRow icon="key" title="Online AI" sub="Optional. Adds chat, try-on and colour analysis" onPress={() => router.navigate('/api-key')} testID="profile-key-row" />
         </View>
         <Txt kind="heading" style={{ marginTop: SP.xxl }}>Where your clothes are kept</Txt>

@@ -9,7 +9,7 @@ export type PhotoJobs = {
   cutout: [{ image: string; enhance: boolean }, { image_b64: string; fit: Fit }];
   enhance: [{ image: string }, { image_b64: string }];
   rotate: [{ image: string; degrees: number }, { image_b64: string }];
-  redraw: [{ image: string; prompt: string; category?: string; refining: boolean }, { image_b64: string; different_garment: boolean }];
+  redraw: [{ image: string; prompt: string; category?: string; refining: boolean; /** The person's own Hugging Face key, for a higher daily limit. */ token?: string }, { image_b64: string; different_garment: boolean }];
 };
 export type DevicePhotos = <J extends keyof PhotoJobs>(job: J, input: PhotoJobs[J][0]) => Promise<PhotoJobs[J][1]>;
 

@@ -82,3 +82,26 @@ test('AI wording matches the Python service', () => {
   const cases = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/prompts.json'), 'utf8'));
   for (const c of cases) assert.equal(c.look ? lookPrompt(c.look, c.category || undefined, c.tags) : refinePrompt(c.instruction, c.category || undefined, c.tags), c.prompt);
 });
+
+test('floor lines are dropped, straps and the garment stay', async () => {
+  const M = await maths, w = 200, h = 200, a = new Uint8Array(w * h), put = (l, t, r, b) => { for (let y = t; y < b; y++) for (let x = l; x < r; x++) a[y * w + x] = 255; };
+  put(60, 60, 140, 160); put(80, 20, 90, 60); // body and a strap
+  put(100, 160, 102, 200); put(140, 150, 200, 152); // tile joints touching the hem
+  const kept = M.dropThreads(a, w, h);
+  assert.equal(kept[30 * w + 85], 255);
+  assert.equal(kept[62 * w + 61], 255);
+  assert.equal(kept[185 * w + 101], 0);
+  assert.equal(kept[151 * w + 180], 0);
+});
+
+test('a tilted garment is turned upright, a straight one is left alone', async () => {
+  const M = await maths, w = 300, h = 300;
+  // Trapezium body with two sleeves, turned by the given degrees.
+  const shirt = degrees => Uint8Array.from({ length: w * h }, (_, i) => {
+    const c = Math.cos(degrees * Math.PI / 180), s = Math.sin(degrees * Math.PI / 180), dx = i % w - 150, dy = Math.floor(i / w) - 150;
+    const x = Math.abs(c * dx + s * dy), y = -s * dx + c * dy;
+    return (y > -90 && y < 90 && x < 40 + (y + 90) * .12) || (y > -90 && y < -50 && x < 95) ? 255 : 0;
+  });
+  assert.equal(M.tilt(shirt(0), w, h), 0);
+  for (const d of [12, -9]) assert.ok(Math.abs(M.tilt(shirt(d), w, h) + d) <= 2, `${d}: ${M.tilt(shirt(d), w, h)}`);
+});

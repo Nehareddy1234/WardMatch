@@ -2,6 +2,7 @@ import type { Fit } from './mannequin-fit';
 
 export type Look = 'flat' | 'held' | 'ghost';
 type Suggestion = { category: string | null; color: string; tags: string[]; needs_bottom: boolean; confidence: number; needs_review: boolean; guesses?: Record<string, string> };
+export type PhotoService = { url: string; code: string };
 /** Each job of public/photo/worker.js: what goes in, what comes out. Pictures are base64. */
 export type PhotoJobs = {
   clean: [{ image: string }, { image_b64: string; cropped: boolean }];
@@ -9,7 +10,7 @@ export type PhotoJobs = {
   cutout: [{ image: string; enhance: boolean }, { image_b64: string; fit: Fit }];
   enhance: [{ image: string }, { image_b64: string }];
   rotate: [{ image: string; degrees: number }, { image_b64: string }];
-  redraw: [{ image: string; prompt: string; category?: string; refining: boolean; /** The person's own Hugging Face key, for a higher daily limit. */ token?: string }, { image_b64: string; different_garment: boolean }];
+  redraw: [{ image: string; prompt: string; category?: string; refining: boolean; /** The person's own Hugging Face key, for a higher daily limit. */ token?: string; /** The person's own photo service, used instead of the public demo. */ service?: PhotoService }, { image_b64: string; different_garment: boolean }];
 };
 export type DevicePhotos = <J extends keyof PhotoJobs>(job: J, input: PhotoJobs[J][0]) => Promise<PhotoJobs[J][1]>;
 
@@ -53,6 +54,17 @@ export function lookPrompt(look: Look, category?: string, tags: string[] = []): 
   }
   return `Iron this ${noun}: remove all wrinkles and ${pose}. It must stay the same ${noun}. ${fixed}`
     + 'Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background.';
+}
+
+/** Worn look for the small model of photo-service/, which draws a stand or a person as soon as the words hint at one. */
+export function packshotPrompt(category?: string, tags: string[] = []): string {
+  if (category === 'shoes' || category === 'accessories') return lookPrompt('ghost', category, tags);
+  const noun = garmentNoun(category, tags), bottoms = category === 'bottoms';
+  const shape = bottoms ? 'gentle folds and light shading, waistband level at the top. The waistband is open and empty: through it you see only the inside back'
+    : 'rounded shoulders, a softly shaped waist, gentle folds and light shading, sleeves, if it has any, hanging relaxed at the sides. The neckline is open and empty: through it you see only the inside back';
+  return `Isolated packshot of only this ${noun}, cut out on pure white. Iron it: remove all wrinkles. Upright, symmetrical, front view, filled out in a natural 3D shape with ${shape} of the ${noun}. It must stay the same ${noun}. Remove any hanger. `
+    + (bottoms ? '' : 'Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. ')
+    + `Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Pure white everywhere around it, above the ${bottoms ? 'waistband' : 'neckline'} and below the hem.`;
 }
 
 export const refinePrompt = (instruction: string, category?: string, tags: string[] = []) =>

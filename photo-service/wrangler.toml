@@ -1,0 +1,14 @@
+# Free AI shop photos for WardMatch, on your own Cloudflare account.
+name = "wardmatch-photos"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[ai]
+binding = "AI"
+
+[vars]
+ORIGINS = "https://nehareddy1234.github.io,http://localhost:8081,http://127.0.0.1:8081"
+
+# ACCESS_CODE is a secret: npx wrangler secret put ACCESS_CODE

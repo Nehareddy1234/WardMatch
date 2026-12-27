@@ -43,9 +43,10 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
 
   const [asking, setAsking] = useState(false);
   const [paid, setPaid] = useState(false);
+  const [own, setOwn] = useState(false);
   const [canIron, setCanIron] = useState(false);
   const [ironing, setIroning] = useState('');
-  useEffect(() => { api.reshapeStatus().then(s => { setCanIron(s.configured); setPaid(s.paid); }); }, []);
+  useEffect(() => { api.reshapeStatus().then(s => { setCanIron(s.configured); setPaid(s.paid); setOwn(s.provider === 'cloudflare'); }); }, []);
   const plain = items.filter(i => cutouts[i.id] && !cutouts[i.id].fit.ironed);
   const ironed = items.filter(i => cutouts[i.id]?.fit.ironed);
 
@@ -96,7 +97,7 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
       <View style={s.look}>
         {ironing ? <View style={s.row}><ActivityIndicator color={C.brand} /><Txt kind="small">{ironing}</Txt></View>
           : asking ? <>
-            <Txt>{paid ? 'This sends the photos of these clothes to Google and is billed to your Gemini API account.' : 'This sends the photos of these clothes to a free public Hugging Face demo, run by a third party.'}</Txt>
+            <Txt>{paid ? 'This sends the photos of these clothes to Google and is billed to your Gemini API account.' : own ? 'This sends the photos of these clothes to your own Cloudflare photo service.' : 'This sends the photos of these clothes to a free public Hugging Face demo, run by a third party.'}</Txt>
             <View style={s.row}><Button label="Send photos" onPress={iron} testID="iron-confirm" /><TextButton label="Cancel" onPress={() => setAsking(false)} /></View>
           </> : <>
             {canIron && plain.length > 0 && !waiting.length && <Button label="Make them shop photos" icon="star" kind="highlight" testID="iron-btn" onPress={() => (paid || !agreed ? setAsking(true) : iron())} />}

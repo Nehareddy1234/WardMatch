@@ -4,7 +4,7 @@ import type { Fit } from './mannequin-fit';
 export type { OutfitTip, Weather, MatchOptions } from './local-stylist';
 import { Platform } from 'react-native';
 import { devicePhotos, serviceless } from './device-photos';
-import { lookPrompt, refinePrompt } from './photo-prompts';
+import { lookPrompt, packshotPrompt, refinePrompt, type PhotoService } from './photo-prompts';
 import * as FileSystem from 'expo-file-system/legacy';
 import { storage } from './utils/storage';
 import { localDb, saveImage, WardrobeItem, Outfit, ChatMessage, ColorAnalysis } from './utils/local-db';
@@ -152,6 +152,15 @@ async function storeCutout(item: WardrobeItem, image_b64: string, enhance: boole
   return { uri, fit };
 }
 
+const SERVICE = 'photo_service';
+/** Reads the connect link of photo-service/. Only Cloudflare addresses, so a link cannot send photos elsewhere. */
+export const readServiceLink = (text: string): PhotoService | null => {
+  try {
+    const { url, code } = JSON.parse(atob(text.split('photos=')[1].trim().replace(/-/g, '+').replace(/_/g, '/')));
+    return /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(url) && /^[\w-]{20,}$/.test(code) ? { url, code } : null;
+  } catch { return null; }
+};
+const ownService = async (): Promise<PhotoService | undefined> => JSON.parse(await storage.getItem(SERVICE, null) || 'null') || undefined;
 const HF_KEY = 'hf_token', RETRY_AT = 'shop_photo_retry_at', WAITING = 'shop_photo_waiting', KEEP_REAL = 'shop_photo_keep_real';
 const readList = async (key: string): Promise<string[]> => JSON.parse(await storage.getItem(key, null) || '[]');
 const editList = async (key: string, id: string, on: boolean) => {
@@ -174,17 +183,18 @@ export const api = {
   // Opt-in: the backend sends the photo to a free Hugging Face demo, or Gemini if configured.
   reshapeStatus: async (): Promise<{ configured: boolean; paid: boolean; provider?: string }> => {
     const none = { configured: !!devicePhotos, paid: false, provider: 'huggingface' };
+    if (devicePhotos && await ownService()) return { ...none, provider: 'cloudflare' };
     if (serviceless) return none;
     try { const r = await timedFetch(`${BASE}/api/photos/reshape/status`, {}); return r.ok ? await r.json() : none; }
     catch { return none; }
   },
   reshapePhoto: async (image_b64: string, look: 'flat' | 'held' | 'ghost', instruction?: string, piece: { category?: string; tags?: string[] } = {}): Promise<string> => {
-    const token = await storage.getItem(HF_KEY, null) || undefined;
+    const token = await storage.getItem(HF_KEY, null) || undefined, service = await ownService();
     const tags = (piece.tags || []).slice(0, 30), category = piece.category || undefined;
-    const result = await photoService<{ image_b64: string; different_garment?: boolean }>('reshape', { image_b64, look, instruction, category, tags },
-      devicePhotos && (() => devicePhotos!('redraw', { image: image_b64, category, refining: !!instruction, token,
-        prompt: instruction ? refinePrompt(instruction, category, tags) : lookPrompt(look, category, tags) })),
-      'Cannot reach the backend, or the photo service took too long. Try again.').catch(async (e: any) => {
+    const here = devicePhotos && (() => devicePhotos!('redraw', { image: image_b64, category, refining: !!instruction, token, service,
+      prompt: instruction ? refinePrompt(instruction, category, tags) : service && look === 'ghost' ? packshotPrompt(category, tags) : lookPrompt(look, category, tags) }));
+    const result = await (service && here ? here() : photoService<{ image_b64: string; different_garment?: boolean }>('reshape', { image_b64, look, instruction, category, tags }, here,
+      'Cannot reach the backend, or the photo service took too long. Try again.')).catch(async (e: any) => {
       const message = String(e?.message || ''), wait = message.match(/about (\d+) h (\d+) min/);
       // Remembered so waiting pieces do not keep asking until it resets.
       if (/limit is used up/i.test(message)) await storage.setItem(RETRY_AT, Date.now() + (wait ? +wait[1] * 60 + +wait[2] + 1 : 180) * 60000);
@@ -206,20 +216,24 @@ export const api = {
     }
     return { b64: await api.enhancePhoto(image_b64), made: 'enhanced', reason };
   },
-  // The person's own free Hugging Face account, for more shop photos a day. Kept on this device only.
-  getHfKey: async (): Promise<string | null> => await storage.getItem(HF_KEY, null),
-  setHfKey: async (key: string | null): Promise<string> => {
-    let name = '';
-    if (key) {
-      let r: Response;
-      try { r = await timedFetch('https://huggingface.co/api/whoami-v2', { headers: { Authorization: `Bearer ${key}` } }, 20000); }
-      catch { throw new Error('Could not reach Hugging Face. Check your internet and try again.'); }
-      if (!r.ok) throw new Error('Hugging Face did not accept this key. Copy the whole key, starting with hf_.');
-      name = (await r.json()).name || '';
-    }
-    if (!await (key ? storage.setItem(HF_KEY, key) : storage.removeItem(HF_KEY))) throw new Error('Could not save the key.');
+  /** Which of the person's own accounts makes the shop photos; null means the public demo. */
+  photoAccount: async (): Promise<'cloudflare' | 'huggingface' | null> =>
+    await ownService() ? 'cloudflare' : await storage.getItem(HF_KEY, null) ? 'huggingface' : null,
+  /** Takes a photo service link or a Hugging Face key. Both stay on this device. */
+  connectPhotos: async (text: string): Promise<void> => {
+    const link = text.includes('photos='), service = readServiceLink(text);
+    if (link && !service) throw new Error('This link is not complete. Copy the whole link and try again.');
+    let r: Response;
+    try {
+      r = service ? await timedFetch(service.url, { headers: { Authorization: `Bearer ${service.code}` } }, 20000)
+        : await timedFetch('https://huggingface.co/api/whoami-v2', { headers: { Authorization: `Bearer ${text}` } }, 20000);
+    } catch { throw new Error(`Could not reach ${service ? 'your photo service' : 'Hugging Face'}. Check your internet and try again.`); }
+    if (!r.ok) throw new Error(service ? 'Your photo service did not accept this link.' : 'Hugging Face did not accept this key. Copy the whole key, starting with hf_.');
+    if (!await storage.setItem(service ? SERVICE : HF_KEY, service ? JSON.stringify(service) : text)) throw new Error('Could not save this on the device.');
     await storage.removeItem(RETRY_AT);
-    return name;
+  },
+  disconnectPhotos: async (): Promise<void> => {
+    for (const key of [SERVICE, HF_KEY, RETRY_AT]) if (!await storage.removeItem(key)) throw new Error('Could not disconnect.');
   },
 
   /** Marks a piece saved without its AI picture, so it is made later. */

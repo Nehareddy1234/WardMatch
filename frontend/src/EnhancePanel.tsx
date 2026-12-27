@@ -32,7 +32,7 @@ type Job = { kind: 'look' } | { kind: 'refine' };
 let agreedToUpload = false;
 
 export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShowBefore, onBusy, disabled, category, tags, typeOptional, autoMade }: Props) {
-  const [info, setInfo] = useState({ configured: false, paid: false });
+  const [info, setInfo] = useState<{ configured: boolean; paid: boolean; provider?: string }>({ configured: false, paid: false });
   const [look, setLook] = useState<GeminiLook>('ghost');
   const [more, setMore] = useState(false);
   const [asking, setAsking] = useState<Job | null>(null);
@@ -108,7 +108,7 @@ export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShow
       {state === 'redrawn' && <Txt kind="small" color={C.muted}>AI drew this picture. Check the colour, length and details against the real piece.</Txt>}
 
       {!!asking && <View style={s.ask}>
-        <Txt>{info.paid ? 'This sends the photo to Google and is billed to your Gemini API account.' : 'This sends the photo to a free public Hugging Face demo, run by a third party.'}</Txt>
+        <Txt>{info.paid ? 'This sends the photo to Google and is billed to your Gemini API account.' : info.provider === 'cloudflare' ? 'This sends the photo to your own Cloudflare photo service.' : 'This sends the photo to a free public Hugging Face demo, run by a third party.'}</Txt>
         <View style={s.row}>
           <Button label="Send photo" onPress={confirm} testID="enhance-confirm" />
           <TextButton label="Cancel" onPress={() => setAsking(null)} />

@@ -39,6 +39,9 @@ an ironed shop photo, and when that is off or its daily limit is used up, the ba
 small models are downloaded once from Hugging Face and run with ONNX Runtime Web from jsDelivr. On `localhost` the Python
 service is used when it is running.
 
+For many more shop photos a day, run [`photo-service/`](photo-service/README.md) on your own free Cloudflare account and
+connect it under You, Shop photos.
+
 ## No-key features
 
 - Import or photograph garments. Review automatic local labels, or enter category, color and tags manually.

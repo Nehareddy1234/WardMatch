@@ -20,7 +20,7 @@ export default function Wardrobe() {
   const [plain, setPlain] = useState(0);
   const [making, setMaking] = useState(0);
   const [problem, setProblem] = useState('');
-  const [hasAccount, setHasAccount] = useState(true);
+  const [account, setAccount] = useState<'cloudflare' | 'huggingface' | null>('cloudflare');
 
   const load = useCallback(async (c: string) => {
     setLoading(true);
@@ -37,7 +37,7 @@ export default function Wardrobe() {
   }, [cat]);
   useFocusEffect(useCallback(() => {
     load(cat);
-    api.getHfKey().then(key => setHasAccount(!!key));
+    api.photoAccount().then(setAccount);
     api.plainPieces().then(list => setPlain(list.length)).then(() => makePhotos(false)).catch(() => {});
   }, [cat, load, makePhotos]));
 
@@ -58,9 +58,9 @@ export default function Wardrobe() {
           <Txt kind="small">{problem || `${plain === 1 ? '1 piece is' : `${plain} pieces are`} still a plain cut-out.`}</Txt>
           <View style={s.noticeRow}>
             <TextButton label={plain === 1 ? 'Make its shop photo' : 'Make shop photos'} onPress={() => makePhotos(true)} testID="shop-photo-make" />
-            {serviceless && !hasAccount && <TextButton label="Get more a day" onPress={() => router.push('/ai-photos')} testID="shop-photo-connect" />}
+            {serviceless && !account && <TextButton label="Get more a day" onPress={() => router.push('/ai-photos')} testID="shop-photo-connect" />}
           </View>
-          <Txt kind="small" color={C.muted}>Sends these photos to a free public Hugging Face demo.</Txt>
+          <Txt kind="small" color={C.muted}>Sends these photos to {account === 'cloudflare' ? 'your own Cloudflare photo service' : 'a free public Hugging Face demo'}.</Txt>
         </>}
       </View>}
       <View style={{ flex: 1 }} onLayout={e => setWidth(e.nativeEvent.layout.width)}>

@@ -232,3 +232,28 @@ test('waiting pieces get their shop photo later and stop at the daily limit', as
   await finish(true);
   assert.equal(sent.length, 3);
 });
+test('a connected photo service is used for shop photos, and only Cloudflare addresses are accepted', async () => {
+  const kept = new Map(), sent = [], asked = [], real = globalThis.fetch;
+  const { api, readServiceLink } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './photo-prompts': load('src/photo-prompts.ts'), './utils/local-db': {},
+    './utils/storage': { storage: { getItem: async (k, d) => kept.has(k) ? kept.get(k) : d, setItem: async (k, v) => { kept.set(k, v); return true; }, removeItem: async k => { kept.delete(k); return true; } } },
+    './device-photos': { serviceless: false, devicePhotos: async (job, input) => { sent.push(input); return { image_b64: 'x' }; } } });
+  const link = (url, code = 'abcdefghijklmnopqrstuvwx') => 'https://a.b/ai-photos#photos=' + Buffer.from(JSON.stringify({ url, code })).toString('base64url');
+  const good = 'https://wardmatch-photos.example.workers.dev';
+  assert.equal(readServiceLink(link(good)).url, good);
+  for (const bad of ['https://evil.example', 'https://a.b.workers.dev.evil.example', 'http://a.b.workers.dev', good + '/x']) assert.equal(readServiceLink(link(bad)), null, bad);
+  try {
+    let ok = false;
+    globalThis.fetch = async (url, o) => { asked.push([String(url), o.headers.Authorization]); return { ok }; };
+    await assert.rejects(api.connectPhotos(link(good)), /did not accept/);
+    assert.equal(await api.photoAccount(), null);
+    ok = true; await api.connectPhotos(link(good));
+    assert.deepEqual(asked[1], [good, 'Bearer abcdefghijklmnopqrstuvwx']);
+    assert.equal(await api.photoAccount(), 'cloudflare');
+    await api.reshapePhoto('x', 'ghost');
+    assert.equal(sent[0].service.url, good);
+    assert.doesNotMatch(sent[0].prompt, /mannequin|worn|person|skin/, 'the small model draws whatever is named');
+    assert.equal(asked.length, 2, 'the PC service is not asked');
+    await api.disconnectPhotos();
+    assert.equal(await api.photoAccount(), null);
+  } finally { globalThis.fetch = real; }
+});

@@ -118,6 +118,21 @@ async function recognise(image) {
 }
 
 // ---- the free AI redraw
+/** The person's own photo service, see photo-service/. */
+async function askService({ url, code }, png, prompt) {
+  const form = new FormData();
+  form.append('image', png, 'garment.png');
+  form.append('prompt', prompt);
+  const r = await fetch(url, { method: 'POST', body: form, headers: { Authorization: `Bearer ${code}` }, signal: AbortSignal.timeout(120000) });
+  if (r.status === 401) throw new Error('code refused');
+  if (r.status === 429) { // the free allowance starts again at 00:00 UTC
+    const now = new Date(), minutes = 1440 - now.getUTCHours() * 60 - now.getUTCMinutes();
+    throw new Error(`quota used up, back in ${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:00`);
+  }
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return (await fetch(`data:image/jpeg;base64,${(await r.json()).image_b64}`)).blob();
+}
+
 async function askSpace(png, prompt, token) {
   const signal = AbortSignal.timeout(180000);
   const get = async (path, options) => { const r = await fetch(SPACE + path, { ...options, signal, headers: { ...options?.headers, ...(token && { Authorization: `Bearer ${token}` }) } }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; };
@@ -197,13 +212,14 @@ const jobs = {
     out.ctx.translate(w / 2, h / 2); out.ctx.rotate(degrees * Math.PI / 180); out.ctx.drawImage(s.canvas, -w / 2, -h / 2);
     return { image_b64: await jpeg(out.canvas) };
   },
-  async redraw({ image, prompt, category, refining, token }) {
+  async redraw({ image, prompt, category, refining, token, service }) {
     // Redrawing the photo here also drops hidden data such as where it was taken.
     const source = draw(await open(image), 1024), png = await source.canvas.convertToBlob({ type: 'image/png' });
     let made;
     for (let go = 0; !made; go++) {
-      try { made = await askSpace(png, prompt, token); } catch (e) {
+      try { made = await (service ? askService(service, png, prompt) : askSpace(png, prompt, token)); } catch (e) {
         const text = String(e?.message || e);
+        if (text === 'code refused') throw new Error('Your photo service did not accept its code. Connect it again under You, Shop photos.');
         if (/quota|exceeded/i.test(text)) {
           const wait = text.match(/in (\d+):(\d\d):\d\d/);
           throw new Error(`Today's free AI redraw limit is used up. ${wait ? `Try again in about ${+wait[1]} h ${+wait[2]} min.` : 'It resets 24 hours after your first use.'}`);

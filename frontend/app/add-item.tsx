@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { View, StyleSheet, Image, ActivityIndicator, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSettings } from '@/src/settings';
 import { api } from '@/src/api';
 import { onPhotoProgress, serviceless } from '@/src/device-photos';
@@ -43,6 +43,8 @@ const photoUri = (b64: string) => `data:image/${b64.startsWith('iVBOR') ? 'png' 
 export default function AddItem() {
   const leave = useLeave();
   const router = useRouter();
+  const [ownPhotos, setOwnPhotos] = useState(false);
+  useFocusEffect(useCallback(() => { api.photoAccount().then(a => setOwnPhotos(a === 'cloudflare')); }, []));
   const { hasKey } = useSettings();
   const [useAI, setUseAI] = useState(false);
   const [cleanup, setCleanup] = useState(true);
@@ -269,7 +271,7 @@ export default function AddItem() {
       {cleanup && <View style={s.option}>
         <View style={{ flex: 1 }}>
           <Txt kind="strong">Enhance with AI</Txt>
-          <Txt kind="small" color={C.muted}>Runs by itself on every photo and makes an ironed shop photo. Sends the photo to a free public Hugging Face demo, and small details can change. When off, or when the free limit is used up, we only brighten the photo on this device.</Txt>
+          <Txt kind="small" color={C.muted}>Runs by itself on every photo and makes an ironed shop photo. Sends the photo to {ownPhotos ? 'your own Cloudflare photo service' : 'a free public Hugging Face demo'}, and small details can change. When off, or when the free limit is used up, we only brighten the photo on this device.</Txt>
         </View>
         <Toggle testID="add-item-auto-ai-toggle" accessibilityLabel="Enhance with AI" value={autoAI} onValueChange={on => { setAutoAI(on); api.setAutoAI(on); }} disabled={locked} />
       </View>}

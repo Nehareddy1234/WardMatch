@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { View, StyleSheet, Image, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { api, WardrobeItem } from '@/src/api';
+import { isButtonUp, setButtonUp } from '@/src/outfit-rules';
 import { shownPhoto } from '@/src/mannequin-fit';
 import { costPerWear } from '@/src/wear';
 import { EnhancePanel } from '@/src/EnhancePanel';
@@ -9,6 +10,12 @@ import { showToast, errorMessage } from '@/src/toast';
 import { Txt, Button, Toggle, TextButton, IconButton, Chip, Field, Page, sentence, useWide, useLeave } from '@/src/ui';
 import { itemName } from '@/src/Rail';
 import { C, SP, CATEGORIES } from '@/src/theme';
+
+const useOwnService = () => {
+  const [own, setOwn] = useState(false);
+  useEffect(() => { api.photoAccount().then(a => setOwn(a === 'cloudflare')); }, []);
+  return own;
+};
 
 export default function Item() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -60,6 +67,20 @@ export default function Item() {
     setBusy(false);
   };
 
+  const tagList = tags.split(',').map(t => t.trim()).filter(Boolean);
+  const canRead = useOwnService();
+  const recognise = async () => {
+    if (!it) return;
+    setBusy(true);
+    try {
+      const found = await api.recogniseItem(it);
+      if (!found.category) throw new Error('We could not tell what this is. Pick the type yourself.');
+      setCategory(found.category); setColor(found.color); setTags(found.tags.join(', ')); setNeedsBottom(found.needs_bottom);
+      showToast('Filled in from the photo. Check it, then save', 'success');
+    } catch (e) { showToast(errorMessage(e)); }
+    setBusy(false);
+  };
+
   const restore = async () => {
     if (!it) return;
     setBusy(true);
@@ -104,7 +125,7 @@ export default function Item() {
             <Txt kind="small" color={C.muted}>AI made this shop photo. Small details can differ from the real piece. To edit your real photo, switch back to it first.</Txt>
             <TextButton label="Use my real photo" disabled={locked} onPress={backToReal} testID="item-real-photo" />
           </View>}
-          {!it.cutout_fit?.ironed && <EnhancePanel getPhoto={async () => photo || api.itemPhoto(it)} before={before} disabled={busy} onBusy={setEnhancing} category={category} tags={tags}
+          {!it.cutout_fit?.ironed && <EnhancePanel getPhoto={async () => photo || api.itemPhoto(it)} before={before} disabled={busy} onBusy={setEnhancing} category={category} tags={tags} color={color}
             showingBefore={showBefore} onShowBefore={setShowBefore}
             onChange={(b64, previous, made) => { setRedrawn(was => !!previous && (made ? made === 'redrawn' : was)); setPhoto(previous ? b64 : undefined); setBefore(previous); }} />}
           {!!photo && <Txt kind="small" color={C.muted}>Save changes to keep this photo. Your original is kept too.</Txt>}
@@ -124,10 +145,18 @@ export default function Item() {
           <Field label="Colour" value={color} onChangeText={setColor} />
           <Field label="Tags" value={tags} onChangeText={setTags} placeholder="casual, cotton" hint="Separate with commas. Occasions like office or party give better outfits." />
           <Field label="Price" value={price} onChangeText={setPrice} keyboardType="decimal-pad" testID="item-price" hint="Optional. Used to work out cost per wear." />
+          {canRead && <TextButton label="Recognise from the photo" onPress={recognise} disabled={busy} testID="item-recognise" />}
+          {(category === 'tops' || isButtonUp({ category, tags: tagList })) && <View style={s.toggle}>
+            <View style={{ flex: 1 }}>
+              <Txt kind="strong">Can be worn open</Txt>
+              <Txt kind="small" color={C.muted}>For button-up shirts. Outfits use it as a top or as a layer.</Txt>
+            </View>
+            <Toggle accessibilityLabel="Can be worn open" value={isButtonUp({ category, tags: tagList })} onValueChange={on => setTags(setButtonUp(tagList, on).join(', '))} testID="item-open-toggle" />
+          </View>}
           {category === 'dresses' && <View style={s.toggle}>
             <View style={{ flex: 1 }}>
               <Txt kind="strong">Wear with bottoms</Txt>
-              <Txt kind="small" color={C.muted}>On for kurtis and tunics. Off for gowns and full dresses.</Txt>
+              <Txt kind="small" color={C.muted}>On: always, for kurtis and tunics. Off: outfits may or may not add them.</Txt>
             </View>
             <Toggle accessibilityLabel="Wear with bottoms" value={needsBottom} onValueChange={setNeedsBottom} testID="item-needs-bottom-toggle" />
           </View>}

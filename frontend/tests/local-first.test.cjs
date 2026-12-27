@@ -9,8 +9,10 @@ function load(relative, mocks = {}) {
   new Function('require', 'module', 'exports', code)(name => { if (name in mocks) return mocks[name]; throw new Error('Unexpected import: ' + name); }, module, module.exports);
   return module.exports;
 }
-const noTools = { './device-photos': { devicePhotos: null, serviceless: false }, './photo-prompts': load('src/photo-prompts.ts') };
-const { matchOutfit, localAdvice, improveOutfit } = load('src/local-stylist.ts', { './style-looks': load('src/style-looks.ts') });
+const styleLooks = load('src/style-looks.ts');
+const rules = load('src/outfit-rules.ts', { './style-looks': styleLooks });
+const noTools = { './outfit-rules': rules, './device-photos': { devicePhotos: null, serviceless: false }, './photo-prompts': load('src/photo-prompts.ts') };
+const { matchOutfit, localAdvice, improveOutfit } = load('src/local-stylist.ts', { './outfit-rules': rules, './style-looks': load('src/style-looks.ts') });
 const item = (id, category, tags = [], extra = {}) => ({ id, category, tags, color: 'navy', needs_bottom: category === 'tops', image_path: 'data:image/jpeg;base64,abc', created_at: '', ...extra });
 
 test('local matching requires a complete outfit and handles tunics', () => {
@@ -90,7 +92,7 @@ test('cleanup and clothing classification work without reading an AI key', async
     if (url.endsWith('/cleanup')) assert.equal(JSON.parse(options.body).model, calls.length === 1 ? 'birefnet-general-lite' : 'isnet-general-use');
     return { ok: true, json: async () => url.endsWith('/cleanup') ? { image_b64: 'clean-png' } : { category: 'outerwear', color: 'teal', tags: ['jacket'], needs_review: false } };
   };
-  const { api } = load('src/api.ts', { ...noTools, './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { secureGet: async () => { throw new Error('Must not read key'); } } }, './utils/local-db': {} });
+  const { api } = load('src/api.ts', { ...noTools, './wear': load('src/wear.ts'), './local-stylist': { matchOutfit, localAdvice }, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { getItem: async (_, d) => d, secureGet: async () => { throw new Error('Must not read key'); } } }, './utils/local-db': {} });
   try {
     assert.equal(await api.cleanProductPhoto('raw'), 'clean-png');
     assert.equal((await api.classifyPhoto('clean-png')).category, 'outerwear');
@@ -189,7 +191,7 @@ test('shop photos are shown without replacing the real one', () => {
 });
 test('photos are handled on the device when there is no photo service', async () => {
   const jobs = [], realFetch = global.fetch;
-  const make = serviceless => load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { getItem: async (_, d) => d } }, './utils/local-db': {},
+  const make = serviceless => load('src/api.ts', { './outfit-rules': rules, './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './utils/storage': { storage: { getItem: async (_, d) => d } }, './utils/local-db': {},
     './photo-prompts': load('src/photo-prompts.ts'),
     './device-photos': { serviceless, devicePhotos: async (job, input) => { jobs.push([job, input]); return { image_b64: 'made-' + job, category: 'tops' }; } } }).api;
   try {
@@ -207,7 +209,7 @@ test('photos are handled on the device when there is no photo service', async ()
 test('waiting pieces get their shop photo later and stop at the daily limit', async () => {
   const kept = new Map(), closet = new Map(['a', 'b', 'c'].map(id => [id, item(id, 'tops')])), sent = [];
   let limit = 1;
-  const { api } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './photo-prompts': load('src/photo-prompts.ts'),
+  const { api } = load('src/api.ts', { './outfit-rules': rules, './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './photo-prompts': load('src/photo-prompts.ts'),
     './utils/storage': { storage: { getItem: async (k, d) => kept.has(k) ? kept.get(k) : d, setItem: async (k, v) => { kept.set(k, v); return true; }, removeItem: async k => { kept.delete(k); return true; } } },
     './utils/local-db': { saveImage: async b => 'data:' + b, localDb: { listWardrobe: async () => [...closet.values()], getItem: async id => closet.get(id), updateWardrobe: async (id, f) => { closet.set(id, { ...closet.get(id), ...f }); } } },
     './device-photos': { serviceless: true, devicePhotos: async (job, input) => {
@@ -234,7 +236,7 @@ test('waiting pieces get their shop photo later and stop at the daily limit', as
 });
 test('a connected photo service is used for shop photos, and only Cloudflare addresses are accepted', async () => {
   const kept = new Map(), sent = [], asked = [], real = globalThis.fetch;
-  const { api, readServiceLink } = load('src/api.ts', { './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './photo-prompts': load('src/photo-prompts.ts'), './utils/local-db': {},
+  const { api, readServiceLink } = load('src/api.ts', { './outfit-rules': rules, './wear': load('src/wear.ts'), './local-stylist': {}, 'react-native': { Platform: { OS: 'web' } }, 'expo-file-system/legacy': {}, './photo-prompts': load('src/photo-prompts.ts'), './utils/local-db': {},
     './utils/storage': { storage: { getItem: async (k, d) => kept.has(k) ? kept.get(k) : d, setItem: async (k, v) => { kept.set(k, v); return true; }, removeItem: async k => { kept.delete(k); return true; } } },
     './device-photos': { serviceless: false, devicePhotos: async (job, input) => { sent.push(input); return { image_b64: 'x' }; } } });
   const link = (url, code = 'abcdefghijklmnopqrstuvwx') => 'https://a.b/ai-photos#photos=' + Buffer.from(JSON.stringify({ url, code })).toString('base64url');
@@ -256,4 +258,58 @@ test('a connected photo service is used for shop photos, and only Cloudflare add
     await api.disconnectPhotos();
     assert.equal(await api.photoAccount(), null);
   } finally { globalThis.fetch = real; }
+});
+test('a top always gets bottoms, a dress may go with or without', () => {
+  const closet = [item('t', 'tops', ['t-shirt']), item('d', 'dresses', ['slip dress']), item('g', 'dresses', ['gown']), item('b1', 'bottoms', ['jeans']), item('b2', 'bottoms', ['skirt'])];
+  const seen = [];
+  for (let i = 0; i < 40; i++) seen.push(matchOutfit(closet, 'casual', '', [], { seen }).chosen.map(i => i.id));
+  const bottoms = look => look.some(id => id[0] === 'b');
+  assert.ok(seen.filter(l => l.includes('t')).every(bottoms));
+  const dress = seen.filter(l => l.includes('d'));
+  assert.ok(dress.some(bottoms) && dress.some(l => !bottoms(l)), 'both ways are offered');
+  assert.ok(!bottoms(dress[0]), 'on its own first');
+  assert.ok(seen.filter(l => l.includes('g')).every(l => !bottoms(l)), 'not under a gown');
+  assert.deepEqual(matchOutfit(closet, 'casual', '', [], { keep: ['d', 'b1'] }).chosen.map(i => i.id), ['d', 'b1']);
+});
+test('mix and match never leaves a top without bottoms', () => {
+  const { stepLook, completeLook, lacksBottoms } = rules;
+  const [t, d, k, b1, b2] = [item('t', 'tops'), item('d', 'dresses'), item('k', 'dresses', [], { needs_bottom: true }), item('b1', 'bottoms'), item('b2', 'bottoms')];
+  const closet = [t, d, k, b1, b2], worn = look => Object.values(look).filter(Boolean).map(i => i.id).sort();
+  let look = stepLook({ dresses: d }, closet, 'tops', 1);
+  assert.ok(look.tops && look.bottoms && !look.dresses);
+  for (let i = 0; i < 5; i++) { look = stepLook(look, closet, 'bottoms', 1); assert.ok(look.bottoms); }
+  assert.deepEqual(worn(stepLook({ tops: t, bottoms: b1 }, closet, 'dresses', 1)), ['d']);
+  assert.deepEqual(worn(stepLook({ dresses: d }, closet, 'bottoms', 1)), ['b1', 'd']);
+  assert.deepEqual(worn(stepLook({ dresses: d, bottoms: b2 }, closet, 'bottoms', 1)), ['d'], 'a dress can lose its bottoms');
+  assert.ok(stepLook({ dresses: d }, closet, 'dresses', 1).bottoms, 'a kurti gets bottoms');
+  assert.ok(completeLook({ tops: t }, closet).bottoms);
+  assert.ok(lacksBottoms([t]) && !lacksBottoms([t, b1]) && !lacksBottoms([d]));
+});
+test('button-up shirts work as a top or as an open layer', () => {
+  const { isButtonUp, setButtonUp, asWorn, stepLook, toLook } = rules;
+  for (const tag of ['shirt', 'denim shirt', 'button up shirt', 'short sleeve button-up shirt', 'flannel shirt']) assert.ok(isButtonUp(item('x', 'tops', [tag])), tag);
+  assert.ok(isButtonUp(item('x', 'tops', ['blouse', 'button-up'])));
+  for (const tag of ['t-shirt', 'tee shirt', 'polo shirt', 'sweatshirt', 'kurti', 'blouse']) assert.ok(!isButtonUp(item('x', 'tops', [tag])), tag);
+  assert.ok(!isButtonUp(item('x', 'dresses', ['shirt dress'])));
+  for (const tags of [['shirt', 'casual'], ['blouse']]) for (const on of [true, false]) assert.equal(isButtonUp(item('x', 'tops', setButtonUp(tags, on))), on);
+
+  const s = item('s', 'tops', ['denim shirt'], { color: 'blue' }), t = item('t', 'tops', ['t-shirt'], { color: 'white' }), b = item('b', 'bottoms', ['trousers'], { color: 'black' }), d = item('d', 'dresses', ['slip dress']);
+  assert.deepEqual(asWorn([s, b]).map(i => i.category), ['tops', 'bottoms']);
+  assert.deepEqual(asWorn([s, t, b]).map(i => i.category), ['outerwear', 'tops', 'bottoms']);
+  assert.deepEqual(asWorn([d, s]).map(i => i.category), ['dresses', 'outerwear']);
+  assert.equal(asWorn([item('o', 'outerwear', ['shirt']), b])[0].category, 'tops', 'also when filed as a layer');
+
+  const seen = [];
+  for (let i = 0; i < 12; i++) seen.push(matchOutfit([s, t, b, d], 'casual', '', [], { seen: seen.map(l => l.map(i => i.id)) }).chosen);
+  const ids = seen.map(l => l.map(i => i.id).join());
+  assert.ok(ids.includes('s,b') && ids.includes('t,b,s') && ids.includes('d,s'), ids.join(' '));
+  assert.ok(seen.flat().every(i => i.category === { s: 'tops', t: 'tops', b: 'bottoms', d: 'dresses' }[i.id]), 'the saved pieces keep their own type');
+  assert.ok(seen.every(l => new Set(l).size === l.length));
+  assert.ok(!matchOutfit([s, t, b], 'casual', '', [], { weather: 'hot', keep: ['t'] }).chosen.includes(s));
+  assert.deepEqual(matchOutfit([s, t, b], 'casual', '', [], { keep: ['t', 's'], layer: 's' }).chosen.map(i => i.id), ['t', 'b', 's']);
+  assert.match(matchOutfit([s, t, b], 'casual', '', [], { keep: ['t', 's'], layer: 's' }).rationale, /open shirt/);
+  const look = stepLook(toLook([t, b]), [s, t, b], 'outerwear', 1);
+  assert.equal(look.outerwear.id, 's');
+  const alone = stepLook(look, [s, t, b], 'tops', -1);
+  assert.ok(alone.tops.id === 's' && !alone.outerwear && alone.bottoms, 'without the tee the shirt is the top');
 });

@@ -2,10 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import { View, Image, ActivityIndicator, StyleSheet, useWindowDimensions } from 'react-native';
 import { api, WardrobeItem } from './api';
 import { errorMessage } from './toast';
+import { asWorn, isButtonUp, lacksBottoms } from './outfit-rules';
 import { BODY, Fit, placeGarment, visibleBox } from './mannequin-fit';
 import { Txt, Button, TextButton } from './ui';
 import { itemName } from './Rail';
 import { C, SP } from './theme';
+
+/** Shown under a top when no bottoms are chosen, so the mannequin is never half dressed. */
+const SAMPLE = { id: 'sample-bottoms', category: 'bottoms', tags: [] as string[] };
+const SAMPLE_FIT: Fit = { ratio: 0.62, axis: 0.5, body: 0.9, waist: 0.63, waist_axis: 0.505 };
+
+// How far an open shirt parts: on the mannequin's grid, and in degrees.
+const OPEN = { gap: 28, turn: 3 };
 
 // Agreed once per app session for the free service; paid runs ask every time.
 let agreed = false;
@@ -73,18 +81,30 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
   };
 
   const waiting = items.filter(i => !cutouts[i.id]);
+  const worn = asWorn(items), sample = lacksBottoms(items);
   const accessories = items.filter(i => i.category === 'accessories');
   return (
     <View>
       <View style={[s.stage, { maxWidth }]} testID="mannequin" accessible accessibilityRole="image" accessibilityLabel={`Mannequin wearing ${items.map(itemName).join(', ') || 'nothing'}`}>
         <Image source={require('@/assets/images/mannequin.png')} style={s.body} resizeMode="stretch" />
-        {items.map(item => {
+        {sample && (p => <Image source={require('@/assets/images/sample-bottoms.png')} resizeMode="stretch" testID="sample-bottoms" style={{ position: 'absolute', zIndex: p.z,
+          left: pct(p.left, BODY.width), top: pct(p.top, BODY.height), width: pct(p.width, BODY.width), height: pct(p.height, BODY.height) }} />)(placeGarment(SAMPLE, SAMPLE_FIT))}
+        {worn.map(item => {
           const cutout = cutouts[item.id];
           if (!cutout) return null;
-          const p = placeGarment(item, cutout.fit, accessories.indexOf(item));
+          const p = placeGarment(item, cutout.fit, accessories.findIndex(a => a.id === item.id));
           const upper = item.category === 'tops' || item.category === 'dresses';
-          const tuckedIn = tucked && item.category === 'tops' && items.some(i => i.category === 'bottoms');
-          const box = visibleBox(p, { tucked: tuckedIn, layered: upper && items.some(i => i.category === 'outerwear' && cutouts[i.id]) });
+          const tuckedIn = tucked && item.category === 'tops' && (sample || items.some(i => i.category === 'bottoms'));
+          const box = visibleBox(p, { tucked: tuckedIn, layered: upper && worn.some(i => i.category === 'outerwear' && cutouts[i.id]) });
+          // An open shirt hangs in two halves, showing what is under it.
+          if (item.category === 'outerwear' && isButtonUp(item)) return [-1, 1].map(side => <View key={`${item.id}${side}`} testID={side < 0 ? 'worn-open-shirt' : undefined} style={{
+            position: 'absolute', overflow: 'hidden', zIndex: p.z, transformOrigin: side < 0 ? 'top right' : 'top left', transform: [{ rotate: `${side * -OPEN.turn}deg` }],
+            left: pct(side < 0 ? p.left - OPEN.gap : p.left + p.width * cutout.fit.axis + OPEN.gap, BODY.width), top: pct(p.top, BODY.height),
+            width: pct(p.width * (side < 0 ? cutout.fit.axis : 1 - cutout.fit.axis), BODY.width), height: pct(p.height, BODY.height),
+          }}>
+            <Image source={{ uri: cutout.uri }} resizeMode="stretch" style={{ position: 'absolute', top: 0, height: '100%', width: pct(1, side < 0 ? cutout.fit.axis : 1 - cutout.fit.axis),
+              ...(side < 0 ? { left: 0 } : { right: 0 }) }} />
+          </View>);
           return <View key={item.id} testID={`worn-${item.category}`} style={{
             position: 'absolute', overflow: 'hidden', zIndex: tuckedIn ? 1 : p.z,
             left: pct(box.left, BODY.width), top: pct(box.top, BODY.height), width: pct(box.width, BODY.width), height: pct(box.height, BODY.height),
@@ -94,6 +114,7 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
         })}
         {waiting.length > 0 && !error && <View style={s.wait}><ActivityIndicator color={C.brand} /><Txt kind="small">Dressing the mannequin</Txt></View>}
       </View>
+      {sample && <Txt kind="small" color={C.muted} style={{ textAlign: 'center', marginTop: SP.sm }}>The jeans are only an example. Add your own bottoms to replace them.</Txt>}
       <View style={s.look}>
         {ironing ? <View style={s.row}><ActivityIndicator color={C.brand} /><Txt kind="small">{ironing}</Txt></View>
           : asking ? <>

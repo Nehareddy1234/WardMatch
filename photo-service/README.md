@@ -1,6 +1,7 @@
 # WardMatch photo service
 
 A small Cloudflare Worker that turns clothing photos into shop photos with Workers AI (FLUX.2 klein 4B).
+It also names the type, colour and pattern of clothes in a photo (Gemma 4), at about 7 neurons a photo.
 It runs on your own free Cloudflare account and stores nothing. The free allowance is 10,000 neurons a day,
 about 75 pictures by Cloudflare's listed prices, and starts again at 00:00 UTC.
 

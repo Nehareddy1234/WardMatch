@@ -1,5 +1,6 @@
 import type { WardrobeItem } from './utils/local-db';
-import { lookScore, explainLook, Mood } from './style-looks';
+import { lookScore, explainLook, clashes, Mood } from './style-looks';
+import { asWorn, canBe, isButtonUp, lacksBottoms, wornAs } from './outfit-rules';
 
 const PARTY = ['party', 'date', 'festive', 'festival', 'club', 'birthday', 'evening', 'night'];
 
@@ -12,8 +13,8 @@ const groups: Record<string, string[]> = {
 const words = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter(Boolean);
 
 /** "Pink top, navy bottoms and brown shoes" */
-export function listPieces(items: Pick<WardrobeItem, 'color' | 'category'>[]) {
-  const names = items.map(i => `${i.color} ${({ tops: 'top', dresses: 'dress', accessories: 'accessory' } as Record<string, string>)[i.category] || i.category}`.trim());
+export function listPieces(items: (Pick<WardrobeItem, 'color' | 'category'> & { tags?: string[] })[]) {
+  const names = items.map(i => `${i.color} ${i.category === 'outerwear' && isButtonUp({ tags: [], ...i }) ? 'open shirt' : ({ tops: 'top', dresses: 'dress', accessories: 'accessory' } as Record<string, string>)[i.category] || i.category}`.trim());
   const text = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || '';
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -23,6 +24,8 @@ export type MatchOptions = {
   weather?: Weather;
   /** Pieces the outfit must contain. */
   keep?: string[];
+  /** The held piece worn as the layer: tells an open shirt from one worn as the top. */
+  layer?: string;
   /** Combinations already shown; skipped until every other one has been. */
   seen?: string[][];
   /** Times each piece was worn. Neglected pieces win close calls. */
@@ -38,10 +41,21 @@ const WEATHER: Record<Weather, { good: string[]; bad: string[] }> = {
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id));
 
+/** Dresses that reach the floor or already have legs. */
+const FULL = /gown|maxi|jumpsuit|saree|\bsari\b|lehenga/i;
+/** Bottoms added to a dress that does not need them. */
+const optional = (look: WardrobeItem[]) => (look.some(i => i.category === 'dresses' && !i.needs_bottom) ? look.find(i => i.category === 'bottoms') : undefined);
+/** A dress is judged on its own, so bottoms make a variation of it and never outrank it just by matching. */
+const needed = (look: WardrobeItem[]) => { const extra = optional(look); return look.filter(i => i !== extra); };
+const extraBottoms = (look: WardrobeItem[]) => {
+  const extra = optional(look), pair = extra && [look.find(i => i.category === 'dresses')!, extra];
+  return pair ? 1.5 - lookScore(pair) * 0.2 + (clashes(pair) ? 4 : 0) : 0;
+};
+
 /** Transparent, offline rules. No image recognition or claims of AI inference. */
 export function matchOutfit(items: WardrobeItem[], occasion: string, note = '', previous: string[][] = [], options: MatchOptions = {}) {
-  const { weather, keep = [], seen = [], wears = {} } = options;
-  const kept = items.filter(i => keep.includes(i.id));
+  const { weather, layer, keep = [], seen = [], wears = {} } = options;
+  const kept = items.filter(i => keep.includes(i.id)).map(i => (i.id === layer ? wornAs(i, 'outerwear') : i));
   const requested = words(`${occasion} ${note}`);
   const group = Object.entries(groups).find(([, tags]) => tags.some(t => requested.includes(t)))?.[0];
   const score = (item: WardrobeItem) => {
@@ -54,29 +68,39 @@ export function matchOutfit(items: WardrobeItem[], occasion: string, note = '', 
   };
   const category = (c: string) => {
     const held = kept.filter(i => i.category === c);
-    return (held.length ? held : items.filter(i => i.category === c)).sort((a, b) => score(b) - score(a));
+    return (held.length ? held : items.filter(i => canBe(i, c) && !keep.includes(i.id)).map(i => wornAs(i, c))).sort((a, b) => score(b) - score(a));
   };
   const bottoms = category('bottoms');
   const bases: WardrobeItem[][] = [];
   for (const top of category('tops')) for (const bottom of bottoms) bases.push([top, bottom]);
   for (const dress of category('dresses')) {
-    if (dress.needs_bottom) for (const bottom of bottoms) bases.push([dress, bottom]);
-    else bases.push([dress]);
+    // Kurtis and tunics always get bottoms. Other dresses may have them, except full-length ones.
+    if (!dress.needs_bottom) bases.push([dress]);
+    if (dress.needs_bottom || !FULL.test(dress.tags.join(' ')) || kept.some(i => i.category === 'bottoms')) for (const bottom of bottoms) bases.push([dress, bottom]);
   }
   // Every held top, dress or bottom has to be in the base; layers and shoes are added below.
   const core = kept.filter(i => ['tops', 'dresses', 'bottoms'].includes(i.category));
-  const usable = bases.filter(base => core.every(i => base.includes(i)));
+  const usable = bases.filter(base => core.every(i => base.some(b => b.id === i.id)));
   if (!usable.length) throw new Error(core.length && bases.length ? 'Nothing in your closet completes an outfit with the pieces you are holding.' : 'Add a top and bottom, or a complete dress. A kurti or tunic also needs a bottom.');
   const layered = weather === 'cold' || weather === 'rainy' || (!weather && /cold|winter|layer|coat|jacket/i.test(`${occasion} ${note}`));
   const mood: Mood = group as Mood || (requested.some(w => PARTY.includes(w)) ? 'party' : undefined);
   const forced = (c: string) => kept.some(i => i.category === c);
   // Style the strongest bases with several shoes, layers and extras, then judge whole looks.
-  const strongest = usable.map(base => ({ base, value: base.reduce((n, i) => n + score(i), 0) + lookScore(base, mood) }))
+  const strongest = usable.map(base => ({ base, value: needed(base).reduce((n, i) => n + score(i), 0) + lookScore(needed(base), mood) - extraBottoms(base) }))
     .sort((a, b) => b.value - a.value).slice(0, 80);
   const looks: WardrobeItem[][] = strongest.flatMap(({ base }) => {
     const best = (c: string, count: number) => category(c)
       .map(i => ({ i, value: score(i) + lookScore([...base, i], mood) })).sort((a, b) => b.value - a.value).slice(0, count).map(x => x.i);
-    const layers: (WardrobeItem | null)[] = layered || forced('outerwear') ? best('outerwear', 2) : [];
+    let layers: (WardrobeItem | null)[] = [];
+    if (forced('outerwear')) layers = best('outerwear', 2);
+    else {
+      // An open shirt goes over something simple. Coats and jackets come first when it is cold.
+      const suits = base[0].category === 'dresses' ? !FULL.test(base[0].tags.join(' ')) : /t-?shirt|\btee\b|tank|cami|crop|sleeveless/i.test(base[0].tags.join(' '));
+      const options = best('outerwear', 99).filter(i => !base.some(b => b.id === i.id) && (!isButtonUp(i) || suits));
+      const coats = options.filter(i => i.category === 'outerwear' && !isButtonUp(i));
+      if (layered) layers = (coats.length ? coats : options).slice(0, 2);
+      else if (weather !== 'hot' && (!mood || mood === 'casual')) layers = [...options.filter(isButtonUp).slice(0, 1), null];
+    }
     const extras: (WardrobeItem | null)[] = best('accessories', 3);
     // An accessory that fights the outfit is left off. A layer in cold weather is not.
     if (!forced('accessories')) extras.push(null);
@@ -92,12 +116,14 @@ export function matchOutfit(items: WardrobeItem[], occasion: string, note = '', 
     const shown = seen.filter(old => same(old, ids)).length;
     const base = seen.slice(-3).some(old => main.every(id => old.includes(id))) ? 2 : 0;
     // Averaged, so an outfit is not better just for having more pieces; extras add a little.
-    const tagged = chosen.reduce((n, i) => n + score(i), 0) / chosen.length * 2;
-    return { chosen, score: tagged + lookScore(chosen, mood) * 1.5 + chosen.length * 0.6 - repeat - base - shown * 1000 };
+    const judged = needed(chosen);
+    const tagged = judged.reduce((n, i) => n + score(i), 0) / judged.length * 2;
+    return { chosen, score: tagged + lookScore(judged, mood) * 1.5 + judged.length * 0.6 - extraBottoms(chosen) - repeat - base - shown * 1000 };
   }).sort((a, b) => b.score - a.score);
   const chosen = ranked[0].chosen;
   const why = explainLook(chosen, mood);
-  return { chosen, rationale: [`${listPieces(chosen)}.`, why, weather ? `Picked for ${weather} weather.` : 'Check the weather before you head out.'].filter(Boolean).join(' ') };
+  // The closet's own records, not the copies marked as top or layer.
+  return { chosen: chosen.map(i => items.find(own => own.id === i.id)!), rationale: [`${listPieces(chosen)}.`, why, weather ? `Picked for ${weather} weather.` : 'Check the weather before you head out.'].filter(Boolean).join(' ') };
 }
 
 export function localAdvice(message: string, items: WardrobeItem[]): string {
@@ -117,9 +143,15 @@ export function improveOutfit(outfit: WardrobeItem[], closet: WardrobeItem[], oc
   const req = words(occasion);
   const group = Object.entries(groups).find(([, t]) => t.some(x => req.includes(x)))?.[0];
   const fits = (i: WardrobeItem) => !group || words(i.tags.join(' ')).some(t => groups[group].includes(t) || req.includes(t));
-  const has = (c: string) => outfit.some(i => i.category === c);
+  const worn = asWorn(outfit);
+  const has = (c: string) => worn.some(i => i.category === c);
   const owned = (c: string) => closet.filter(i => i.category === c && !outfit.some(o => o.id === i.id));
   const label = (i: WardrobeItem) => `${i.color} ${i.category}`.trim();
+
+  if (lacksBottoms(outfit)) {
+    const pick = owned('bottoms').sort((a, b) => lookScore([...outfit, b]) - lookScore([...outfit, a]))[0];
+    tips.push(pick ? { kind: 'add', itemId: pick.id, text: `A top needs bottoms. Add your ${label(pick)}.` } : { kind: 'add', text: 'A top needs bottoms. You have none in your closet yet.' });
+  }
 
   // Occasion mismatch → swap with a better-tagged piece the user owns.
   for (const piece of outfit) {

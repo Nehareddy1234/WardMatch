@@ -1,3 +1,4 @@
+import { asWorn } from './outfit-rules';
 import { matchOutfit, listPieces, localAdvice, improveOutfit, MatchOptions } from './local-stylist';
 import { wearCounts } from './wear';
 import type { Fit } from './mannequin-fit';
@@ -11,7 +12,7 @@ import { localDb, saveImage, WardrobeItem, Outfit, ChatMessage, ColorAnalysis } 
 
 export type { WardrobeItem, Outfit, ChatMessage, ColorAnalysis };
 
-export type ClothingSuggestion = { category: string | null; color: string; tags: string[]; needs_bottom: boolean; confidence: number; needs_review: boolean; guesses?: Record<string, string> };
+export type ClothingSuggestion = { category: string | null; color: string; tags: string[]; needs_bottom: boolean; confidence: number; needs_review: boolean; guesses?: Record<string, string>; read?: boolean };
 
 const BASE = process.env.EXPO_PUBLIC_BACKEND_URL || 'http://localhost:8000';
 
@@ -188,11 +189,11 @@ export const api = {
     try { const r = await timedFetch(`${BASE}/api/photos/reshape/status`, {}); return r.ok ? await r.json() : none; }
     catch { return none; }
   },
-  reshapePhoto: async (image_b64: string, look: 'flat' | 'held' | 'ghost', instruction?: string, piece: { category?: string; tags?: string[] } = {}): Promise<string> => {
+  reshapePhoto: async (image_b64: string, look: 'flat' | 'held' | 'ghost', instruction?: string, piece: { category?: string; tags?: string[]; color?: string } = {}): Promise<string> => {
     const token = await storage.getItem(HF_KEY, null) || undefined, service = await ownService();
     const tags = (piece.tags || []).slice(0, 30), category = piece.category || undefined;
     const here = devicePhotos && (() => devicePhotos!('redraw', { image: image_b64, category, refining: !!instruction, token, service,
-      prompt: instruction ? refinePrompt(instruction, category, tags) : service && look === 'ghost' ? packshotPrompt(category, tags) : lookPrompt(look, category, tags) }));
+      prompt: instruction ? refinePrompt(instruction, category, tags) : service && look === 'ghost' ? packshotPrompt(category, tags, piece.color) : lookPrompt(look, category, tags) }));
     const result = await (service && here ? here() : photoService<{ image_b64: string; different_garment?: boolean }>('reshape', { image_b64, look, instruction, category, tags }, here,
       'Cannot reach the backend, or the photo service took too long. Try again.')).catch(async (e: any) => {
       const message = String(e?.message || ''), wait = message.match(/about (\d+) h (\d+) min/);
@@ -208,7 +209,7 @@ export const api = {
    * Automatic enhance: AI shop photo when allowed and possible, otherwise the offline one.
    * `reason` says why the AI picture was not used.
    */
-  autoEnhance: async (image_b64: string, piece: { category?: string; tags?: string[] }, online: boolean): Promise<{ b64: string; made: 'enhanced' | 'redrawn'; reason?: string }> => {
+  autoEnhance: async (image_b64: string, piece: { category?: string; tags?: string[]; color?: string }, online: boolean): Promise<{ b64: string; made: 'enhanced' | 'redrawn'; reason?: string }> => {
     let reason: string | undefined;
     if (online && piece.category) {
       try { return { b64: await api.reshapePhoto(image_b64, 'ghost', undefined, piece), made: 'redrawn' }; }
@@ -325,7 +326,10 @@ export const api = {
   },
 
   // Local Python computer vision. Does not need an AI key or a paid service.
+  recogniseItem: async (item: WardrobeItem): Promise<ClothingSuggestion> => api.classifyPhoto((await itemToPayload(item)).image_b64),
   classifyPhoto: async (image_b64: string): Promise<ClothingSuggestion> => {
+    const service = await ownService();
+    if (service && devicePhotos) try { return await devicePhotos('read', { image: image_b64, service }); } catch { /* the smaller recogniser answers instead */ }
     return photoService<ClothingSuggestion>('classify', { image_b64 }, devicePhotos && (() => devicePhotos!('classify', { image: image_b64 })),
       'Local classifier is unavailable. Start the local service with start-local.ps1, or label this photo manually.');
   },
@@ -390,7 +394,7 @@ export const api = {
   suggestLook: async (occasion: string, options: MatchOptions = {}): Promise<WardrobeItem[]> =>
     matchOutfit(await localDb.listWardrobe(), occasion, '', [], { wears: wearCounts(await localDb.listOutfits()), ...options }).chosen,
   createOutfit: async (items: WardrobeItem[], occasion: string, tucked = false): Promise<Outfit> => {
-    const created = await localDb.addOutfit({ item_ids: items.map(i => i.id), occasion, rationale: `${listPieces(items)}.`, flatlay_path: '', tryon_path: '', saved: true, trend: false, tucked });
+    const created = await localDb.addOutfit({ item_ids: items.map(i => i.id), occasion, rationale: `${listPieces(asWorn(items))}.`, flatlay_path: '', tryon_path: '', saved: true, trend: false, tucked });
     return { ...created, items };
   },
   setOutfitDates: (id: string, dates: string[]) => localDb.setOutfitDates(id, dates),
@@ -414,7 +418,7 @@ export const api = {
     const piece = await localDb.getItem(itemId);
     if (!piece) throw new Error('That piece is no longer in your closet.');
     const items = (o.items || []).filter(i => i.category !== piece.category).concat(piece);
-    const created = await localDb.addOutfit({ item_ids: items.map(i => i.id), occasion: o.occasion, rationale: `${listPieces(items)}.`, flatlay_path: '', tryon_path: '', saved: false, trend: false });
+    const created = await localDb.addOutfit({ item_ids: items.map(i => i.id), occasion: o.occasion, rationale: `${listPieces(asWorn(items))}.`, flatlay_path: '', tryon_path: '', saved: false, trend: false });
     return { ...created, items };
   },
   saveOutfit: (id: string) => localDb.saveOutfit(id),

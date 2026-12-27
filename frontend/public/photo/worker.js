@@ -119,10 +119,10 @@ async function recognise(image) {
 
 // ---- the free AI redraw
 /** The person's own photo service, see photo-service/. */
-async function askService({ url, code }, png, prompt) {
+async function callService({ url, code }, image, fields) {
   const form = new FormData();
-  form.append('image', png, 'garment.png');
-  form.append('prompt', prompt);
+  form.append('image', image, 'garment');
+  for (const [name, value] of Object.entries(fields)) form.append(name, value);
   const r = await fetch(url, { method: 'POST', body: form, headers: { Authorization: `Bearer ${code}` }, signal: AbortSignal.timeout(120000) });
   if (r.status === 401) throw new Error('code refused');
   if (r.status === 429) { // the free allowance starts again at 00:00 UTC
@@ -130,8 +130,12 @@ async function askService({ url, code }, png, prompt) {
     throw new Error(`quota used up, back in ${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:00`);
   }
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return (await fetch(`data:image/jpeg;base64,${(await r.json()).image_b64}`)).blob();
+  return r.json();
 }
+const askService = async (service, png, prompt) =>
+  (await fetch(`data:image/jpeg;base64,${(await callService(service, png, { prompt })).image_b64}`)).blob();
+/** What the clothes in a picture are. Far more reliable than the small recogniser below. */
+const askLabels = async (service, canvas) => callService(service, await canvas.convertToBlob({ type: 'image/jpeg', quality: .9 }), { job: 'read' });
 
 async function askSpace(png, prompt, token) {
   const signal = AbortSignal.timeout(180000);
@@ -190,6 +194,9 @@ const jobs = {
     small.ctx.drawImage(picture, 0, 0, 160, 160);
     return { ...await recognise(picture), color: M.colorName(pixels(small)) };
   },
+  async read({ image, service }) {
+    return M.suggestion(await askLabels(service, draw(await open(image), 640).canvas));
+  },
   async cutout({ image, enhance }) {
     const s = draw(await open(image), 900, false), pic = pixels(s);
     let clear = 0;
@@ -228,11 +235,14 @@ const jobs = {
       }
     }
     const s = draw(await createImageBitmap(made), 1024), pic = pixels(s);
-    M.whitenBackdrop(pic);
+    const cut = !!service && M.cutFromKey(pic);
+    if (!cut) M.whitenBackdrop(pic);
     if (!refining) M.matchColors(pic, pixels(source)); // a refinement may change colour on purpose
     s.ctx.putImageData(pic, 0, 0);
-    const different_garment = !!category && await recognise(s.canvas).then(r => M.isDifferent(r.scores, category), () => false);
-    return { image_b64: await jpeg(s.canvas), different_garment };
+    const different_garment = !!category && await (service
+      ? askLabels(service, draw(s.canvas, 640).canvas).then(r => M.otherKind(r.category, category))
+      : recognise(s.canvas).then(r => M.isDifferent(r.scores, category))).catch(() => false);
+    return { image_b64: cut ? await encode(s.canvas, 'image/png') : await jpeg(s.canvas), different_garment };
   },
 };
 

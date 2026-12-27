@@ -4,7 +4,8 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSettings } from '@/src/settings';
-import { api } from '@/src/api';
+import { api, ClothingSuggestion } from '@/src/api';
+import { isButtonUp, setButtonUp } from '@/src/outfit-rules';
 import { onPhotoProgress, serviceless } from '@/src/device-photos';
 import { EnhancePanel } from '@/src/EnhancePanel';
 import { Txt, Button, Toggle, TextButton, IconButton, Chip, Field, Page, sentence, useLeave } from '@/src/ui';
@@ -38,6 +39,8 @@ async function assetToB64(asset: ImagePicker.ImagePickerAsset): Promise<string |
   }
 }
 
+const tagList = (tags?: string) => (tags || '').split(',').map(t => t.trim()).filter(Boolean);
+const FILLED = 'Filled in for you. Check it before saving.';
 const photoUri = (b64: string) => `data:image/${b64.startsWith('iVBOR') ? 'png' : 'jpeg'};base64,${b64}`;
 
 export default function AddItem() {
@@ -65,18 +68,26 @@ export default function AddItem() {
   const enhanced = async (it: Pending): Promise<Pending> => {
     const category = it.category || it.guess;
     try {
-      const result = await api.autoEnhance(it.b64, { category, tags: !it.category ? [it.guesses?.[category || ''] || ''].filter(Boolean) : (it.tags || '').split(',').map(t => t.trim()).filter(Boolean) }, await api.getAutoAI());
+      const result = await api.autoEnhance(it.b64, { category, color: it.color, tags: !it.category ? [it.guesses?.[category || ''] || ''].filter(Boolean) : (it.tags || '').split(',').map(t => t.trim()).filter(Boolean) }, await api.getAutoAI());
       return { ...it, b64: result.b64, beforeEnhance: it.b64, autoMade: result.made, autoDone: true, enhancedAs: category,
         enhanceNote: result.reason && `This is only a cut-out for now. ${result.reason} Save it, and the closet makes the shop photo later.` };
     } catch (e: any) { return { ...it, autoDone: true, enhancedAs: category, enhanceNote: `Not enhanced. ${e?.message || ''}`.trim() }; }
   };
+  // Fills in the labels, without touching what the person already changed.
+  const labelled = (it: Pending, suggestion: ClothingSuggestion): Pending => ({ ...it, classified: true,
+    category: it.edited?.category ? it.category : (!suggestion.needs_review && suggestion.category) || undefined,
+    guess: suggestion.category || undefined, color: it.edited?.color ? it.color : suggestion.color,
+    tags: it.edited?.tags ? it.tags : suggestion.needs_review ? '' : suggestion.tags.join(', '), guesses: suggestion.guesses,
+    needs_bottom: it.edited?.category || it.edited?.needs_bottom ? it.needs_bottom : suggestion.needs_bottom });
   // AI shop photo straight from the camera picture, or null when it could not be made.
   const shopPhoto = async (it: Pending): Promise<Pending | null> => {
     const guess = await api.classifyPhoto(it.b64).catch(() => null);
     const category = it.category || (guess && !guess.needs_review && guess.category) || undefined;
     try {
-      const b64 = await api.reshapePhoto(it.b64, 'ghost', undefined, { category, tags: category ? [guess?.guesses?.[category] || ''].filter(Boolean) : [] });
-      return { ...it, b64, original: it.b64, beforeEnhance: it.b64, autoMade: 'redrawn', autoDone: true, enhancedAs: category, cleaned: true, classified: false, cleanupError: undefined };
+      const b64 = await api.reshapePhoto(it.b64, 'ghost', undefined, { category, tags: category ? [guess?.guesses?.[category] || ''].filter(Boolean) : [], color: guess?.color });
+      const made: Pending = { ...it, b64, original: it.b64, beforeEnhance: it.b64, autoMade: 'redrawn', autoDone: true, enhancedAs: category, cleaned: true, classified: false, cleanupError: undefined };
+      // Read from the real photo, so there is no need to look at the drawing.
+      return guess?.read && !guess.needs_review ? { ...labelled(made, guess), note: FILLED } : made;
     } catch { return null; } // the usual steps follow, and say why if the AI is unavailable
   };
   const pickType = async (idx: number, next: Pending) => {
@@ -106,7 +117,7 @@ export default function AddItem() {
       // On a phone the background remover is slow, and the AI makes a white background anyway: try it first.
       if (serviceless && cleanup && !next.cleaned && !alternate && !smooth && await api.getAutoAI()) {
         const redrawn = await shopPhoto(next);
-        if (redrawn) { next = redrawn; publish(); }
+        if (redrawn) { next = redrawn; if (next.classified && next.note) notices.push(next.note); publish(); }
       }
       if ((cleanup && !next.cleaned) || alternate || smooth) {
         try {
@@ -124,10 +135,8 @@ export default function AddItem() {
       if (!next.classified && (!cleanup || next.cleaned)) {
         try {
           const suggestion = await api.classifyPhoto(next.b64);
-          next = { ...next, classified: true, category: next.edited?.category ? next.category : (!suggestion.needs_review && suggestion.category) || undefined,
-            guess: suggestion.category || undefined, color: next.edited?.color ? next.color : suggestion.color, tags: next.edited?.tags ? next.tags : suggestion.needs_review ? '' : suggestion.tags.join(', '), guesses: suggestion.guesses,
-            needs_bottom: next.edited?.category || next.edited?.needs_bottom ? next.needs_bottom : suggestion.needs_bottom };
-          notices.push(suggestion.needs_review ? 'We are not sure what this is. Pick the type below.' : 'Filled in for you. Check it before saving.');
+          next = labelled(next, suggestion);
+          notices.push(suggestion.needs_review ? 'We are not sure what this is. Pick the type below.' : FILLED);
         } catch (error: any) { notices.push(error.message || 'Could not label this photo. Fill it in below.'); }
       }
       if (next.cleaned && !next.autoDone) { publish(); next = await enhanced(next); }
@@ -302,7 +311,7 @@ export default function AddItem() {
             {!!it.enhanceNote && !done && <Txt kind="small" color={C.muted} testID={`add-item-enhance-note-${idx}`}>{it.enhanceNote}</Txt>}
             {serviceless && !done && /limit/i.test(it.enhanceNote || '') && <TextButton label="Get more shop photos a day" disabled={locked} onPress={() => router.push('/ai-photos')} testID={`add-item-more-ai-${idx}`} />}
             {it.cleaned && !done && <EnhancePanel getPhoto={async () => it.b64} before={it.beforeEnhance}
-              onChange={(b64, beforeEnhance, made) => update(idx, { b64, beforeEnhance, enhanceNote: undefined, ...(!beforeEnhance ? { autoMade: undefined } : made ? { autoMade: made } : {}) })} autoMade={it.autoMade} onBusy={setEnhancing} disabled={locked} category={it.category} tags={it.tags} typeOptional={useAI}
+              onChange={(b64, beforeEnhance, made) => update(idx, { b64, beforeEnhance, enhanceNote: undefined, ...(!beforeEnhance ? { autoMade: undefined } : made ? { autoMade: made } : {}) })} autoMade={it.autoMade} onBusy={setEnhancing} disabled={locked} category={it.category} tags={it.tags} color={it.color} typeOptional={useAI}
               showingBefore={showBefore === idx} onShowBefore={show => setShowBefore(show ? idx : null)} />}
 
             {it.cleaned && !done && <View>
@@ -322,8 +331,12 @@ export default function AddItem() {
               <View style={s.chips}>{CATEGORIES.filter(c => c !== 'all').map(c => <Chip key={c} label={sentence(c)} active={it.category === c} disabled={busy || enhancing} onPress={() => pickType(idx, { ...it, category: c, needs_bottom: c === 'tops', ...(!it.edited?.tags && it.guesses?.[c] ? { tags: it.guesses[c] } : {}), edited: { ...it.edited, category: true } })} />)}</View>
               <Field label="Colour" editable={!busy} placeholder="Navy blue" value={it.color || ''} onChangeText={color => editLabel({ color }, 'color')} />
               <Field label="Tags" editable={!busy} placeholder="casual, office, cotton" value={it.tags || ''} onChangeText={tags => editLabel({ tags }, 'tags')} hint="Separate with commas. Occasions like office or party give better outfits." />
+              {(it.category === 'tops' || isButtonUp({ category: it.category || '', tags: tagList(it.tags) })) && <View style={s.option}>
+                <View style={{ flex: 1 }}><Txt kind="strong">Can be worn open</Txt><Txt kind="small" color={C.muted}>For button-up shirts. Outfits use it as a top or as a layer.</Txt></View>
+                <Toggle accessibilityLabel="Can be worn open" disabled={busy} testID={`add-item-open-${idx}`} value={isButtonUp({ category: it.category!, tags: tagList(it.tags) })} onValueChange={on => editLabel({ tags: setButtonUp(tagList(it.tags), on).join(', ') }, 'tags')} />
+              </View>}
               {it.category === 'dresses' && <View style={s.option}>
-                <View style={{ flex: 1 }}><Txt kind="strong">Wear with bottoms</Txt><Txt kind="small" color={C.muted}>On for kurtis and tunics.</Txt></View>
+                <View style={{ flex: 1 }}><Txt kind="strong">Wear with bottoms</Txt><Txt kind="small" color={C.muted}>On: always, for kurtis and tunics. Off: outfits may or may not add them.</Txt></View>
                 <Toggle accessibilityLabel="Wear with bottoms" disabled={busy} value={!!it.needs_bottom} onValueChange={needs_bottom => editLabel({ needs_bottom }, 'needs_bottom')} />
               </View>}
             </View>}

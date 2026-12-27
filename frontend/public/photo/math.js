@@ -55,6 +55,13 @@ export function fromBorder(w, h, test) {
   return seen;
 }
 
+/** Like fromBorder, but does not squeeze through gaps narrower than about twice r. */
+function flood(w, h, test, r) {
+  const open = Uint8Array.from({ length: w * h }, (_, i) => test(i) ? 1 : 0), core = erode(open, w, h, r);
+  const reached = dilate(fromBorder(w, h, i => core[i]), w, h, r + 1);
+  return reached.map((v, i) => v & open[i]);
+}
+
 /** Drops specks, keeps every sizeable piece: a pair of shoes is two. */
 export function keepParts(alpha, w, h) {
   const label = new Int32Array(w * h), sizes = [0], stack = [];
@@ -193,7 +200,10 @@ export function cutFromWhite(pic) {
   let edge = 0, white = 0;
   for (let i = 0; i < n; i++) { const x = i % w; if (i < 3 * w || i >= n - 3 * w || x < 3 || x >= w - 3) { edge++; if (low(i) > 245) white++; } }
   if (white / edge < .98) return false;
-  const back = fromBorder(w, h, i => low(i) > 246 || (low(i) > 190 && chroma(i) < 9));
+  // Soft shadows count as background, unless that eats into pale cloth or white embroidery.
+  const area = m => m.reduce((sum, v) => sum + v, 0);
+  const strict = flood(w, h, i => low(i) > 250 && chroma(i) < 6, 3), loose = flood(w, h, i => low(i) > 246 || (low(i) > 190 && chroma(i) < 9), 3);
+  const back = area(loose) - area(strict) < .06 * (n - area(strict)) ? loose : strict;
   const cloth = dilate(erode(invert(back), w, h, 1), w, h, 1);
   const inside = erode(cloth, w, h, 2), deep = erode(cloth, w, h, 7);
   let rim = 0, clear = 0;
@@ -207,6 +217,41 @@ export function cutFromWhite(pic) {
 }
 
 /** AI pictures often come back on off-white, which shows as a box in the closet. */
+/**
+ * Cuts out a garment drawn on a bright green or magenta backdrop, which even white clothes stand out from.
+ * Backdrop only counts where it reaches the border or is a sizeable gap, so green leaves in a print stay.
+ */
+export function cutFromKey(pic) {
+  const { data, width: w, height: h } = pic, n = w * h;
+  const green = i => (data[i * 4 + 1] - Math.max(data[i * 4], data[i * 4 + 2])) / Math.max(40, data[i * 4 + 1]);
+  const magenta = i => (Math.min(data[i * 4], data[i * 4 + 2]) - data[i * 4 + 1]) / Math.max(40, data[i * 4], data[i * 4 + 2]);
+  const edge = [];
+  for (let i = 0; i < n; i++) { const x = i % w; if (i < 4 * w || i >= n - 4 * w || x < 4 || x >= w - 4) edge.push(i); }
+  const isGreen = quantile(edge.map(green), .5) > .5, key = isGreen ? green : magenta;
+  const full = quantile(edge.map(key), .5);
+  if (full < .5 || quantile(edge.map(key), .03) < .6 * full) return false;
+  const back = fromBorder(w, h, i => key(i) > .55 * full);
+  // Gaps such as the one between an arm and the body are enclosed, but large and purely backdrop.
+  const gaps = Uint8Array.from({ length: n }, (_, i) => !back[i] && key(i) > .85 * full ? 255 : 0);
+  const large = dilate(erode(Uint8Array.from(gaps, v => v ? 1 : 0), w, h, 3), w, h, 4);
+  for (let i = 0; i < n; i++) if (gaps[i] && large[i]) back[i] = 1;
+  const near = dilate(back, w, h, 3);
+  const alpha = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = i * 4, k = near[i] ? key(i) / full : 0;
+    alpha[i] = back[i] && k > .8 ? 0 : near[i] ? Math.round(255 * Math.min(1, Math.max(0, (.8 - k) / .65))) : 255;
+    if (!near[i]) continue;
+    // Take the backdrop's colour out of the edge.
+    if (isGreen) data[p + 1] = Math.min(data[p + 1], Math.max(data[p], data[p + 2]));
+    else { const spill = Math.max(0, Math.min(data[p], data[p + 2]) - data[p + 1]); data[p] -= spill; data[p + 2] -= spill; }
+  }
+  const kept = keepParts(alpha, w, h), share = kept.reduce((sum, a) => sum + (a > 127), 0) / n;
+  if (share < .02 || share > .95) return false;
+  borrowEdges(data, w, h, Uint8Array.from(kept, a => a > 250 ? 1 : 0), i => kept[i] > 0 && kept[i] <= 250, 2);
+  for (let i = 0; i < n; i++) { data[i * 4 + 3] = kept[i]; if (!kept[i]) data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = 255; }
+  return true;
+}
+
 export function whitenBackdrop({ data, width: w, height: h }) {
   const edge = [[], [], []];
   for (let i = 0; i < w * h; i++) { const x = i % w; if (i < 8 * w || i >= (h - 8) * w || x < 8 || x >= w - 8) for (let c = 0; c < 3; c++) edge[c].push(data[i * 4 + c]); }
@@ -304,6 +349,14 @@ export function rank(scores, labels) {
   };
 }
 const family = c => ['tops', 'dresses', 'outerwear'].includes(c) ? 'upper' : c;
+/** The photo service's answer as the app's suggestion. */
+export function suggestion({ category, name, color, button_up, needs_bottom, pattern, occasions = [] }) {
+  const tags = [name, button_up && !/button.?up/.test(name) && 'button-up', !name.includes(pattern) && pattern, ...occasions].filter(Boolean);
+  return { category: category || null, tags, color, needs_bottom: category === 'tops' || needs_bottom, confidence: category ? 1 : 0, needs_review: !category,
+    guesses: category ? { [category]: name } : {}, read: true };
+}
+/** Whether clothes read from an AI picture are another kind. Folded scarves and bags are too easily misread to judge. */
+export const otherKind = (found, expected) => !!found && found !== 'accessories' && expected !== 'accessories' && family(found) !== family(expected);
 /** True when an AI picture clearly shows another kind of garment. */
 export function isDifferent(scores, expected) {
   let same = 0, other = 0;

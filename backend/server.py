@@ -801,7 +801,7 @@ PICK_PROMPT = (
     "Rules:\n"
     "- Use only ids from the wardrobe list.\n"
     "- Choose exactly one top OR one dress. If a top is chosen and bottoms exist, pick one bottom. "
-    "If the dress needs a bottom (kurti/tunic style), pick one bottom.\n"
+    "If the dress needs a bottom (kurti/tunic style), pick one bottom. Other dresses may have one bottom or none.\n"
     "- Prefer shoes that fit the occasion; add outerwear or one accessory only if they elevate the look.\n"
     "- Coordinate colors and honor the trend direction when given.\n"
     'Reply with valid JSON only: {{"item_ids": ["..."], "why": "<1 sentence>"}}'
@@ -867,7 +867,7 @@ def valid_outfit(chosen: List[dict]) -> bool:
     if len(tops) + len(dresses) != 1:
         return False
     needs = bool(tops) or bool(dresses and dresses[0].get("needs_bottom"))
-    return len(bottoms) == (1 if needs else 0)
+    return len(bottoms) == 1 or (not needs and not bottoms)
 
 
 

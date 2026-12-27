@@ -105,3 +105,37 @@ test('a tilted garment is turned upright, a straight one is left alone', async (
   assert.equal(M.tilt(shirt(0), w, h), 0);
   for (const d of [12, -9]) assert.ok(Math.abs(M.tilt(shirt(d), w, h) + d) <= 2, `${d}: ${M.tilt(shirt(d), w, h)}`);
 });
+
+test('what the photo service reads becomes labels', async () => {
+  const M = await maths;
+  const shirt = M.suggestion({ category: 'tops', name: 'denim shirt', color: 'blue', button_up: true, needs_bottom: false, pattern: '', occasions: ['casual'] });
+  assert.deepEqual(shirt.tags, ['denim shirt', 'button-up', 'casual']);
+  assert.ok(shirt.needs_bottom && !shirt.needs_review && shirt.read);
+  assert.deepEqual(M.suggestion({ category: 'dresses', name: 'floral dress', color: 'red', button_up: false, needs_bottom: false, pattern: 'floral', occasions: [] }).tags, ['floral dress']);
+  assert.ok(M.suggestion({ category: null, name: '', color: '', pattern: '' }).needs_review);
+  assert.ok(M.otherKind('bottoms', 'tops') && !M.otherKind('dresses', 'tops') && !M.otherKind(null, 'tops') && !M.otherKind('tops', 'accessories'));
+});
+
+const paint = (w, h, color) => { const data = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < w * h; i++) data.set([...color(i % w, Math.floor(i / w)), 255], i * 4); return { data, width: w, height: h }; };
+test('white clothes, and green in a print, survive a coloured backdrop', async () => {
+  const M = await maths, w = 200, h = 200, alpha = (pic, x, y) => pic.data[(y * w + x) * 4 + 3];
+  const body = (x, y) => x > 40 && x < 160 && y > 30 && y < 170, gap = (x, y) => x > 60 && x < 80 && y > 60 && y < 140, leaf = (x, y) => Math.hypot(x - 120, y - 100) < 4;
+  const pic = paint(w, h, (x, y) => gap(x, y) || !body(x, y) ? [0, 200, 60] : leaf(x, y) ? [20, 180, 60] : [250, 250, 250]);
+  assert.equal(M.cutFromKey(pic), true);
+  assert.equal(alpha(pic, 10, 10), 0);
+  assert.equal(alpha(pic, 100, 50), 255);
+  assert.equal(alpha(pic, 70, 100), 0, 'a gap beside an arm is backdrop');
+  assert.equal(alpha(pic, 120, 100), 255, 'a green leaf is cloth');
+  const teal = paint(w, h, (x, y) => body(x, y) ? [40, 130, 100] : [255, 0, 200]);
+  assert.ok(M.cutFromKey(teal) && alpha(teal, 100, 100) === 255 && alpha(teal, 5, 5) === 0);
+  assert.equal(M.cutFromKey(paint(w, h, (x, y) => body(x, y) ? [20, 20, 20] : [255, 255, 255])), false, 'a white backdrop goes the usual way');
+});
+
+test('white embroidery at the edge is not cut out with the background', async () => {
+  const M = await maths, w = 300, h = 300;
+  // Pink body, a white patch inside it, joined to the outside by a narrow white stitch.
+  const pic = paint(w, h, (x, y) => (Math.hypot(x - 150, y - 130) < 40 || (y > 128 && y < 133 && x < 150) ? [255, 255, 255] : x > 60 && x < 240 && y > 40 && y < 260 ? [230, 150, 165] : [255, 255, 255]));
+  assert.equal(M.cutFromWhite(pic), true);
+  assert.equal(pic.data[(130 * w + 150) * 4 + 3], 255);
+  assert.equal(pic.data[(10 * w + 10) * 4 + 3], 0);
+});

@@ -44,6 +44,7 @@ export function pairing(a: Piece, b: Piece): number {
 
 type Formula = { name: string; mood?: Mood[]; pieces: [string, RegExp][]; why: string };
 const any = /(?:)/;
+const SHIRT = /(^|[^-\w])(shirt|button[- ]?(up|down)|overshirt|shacket)/;
 /** Each piece of a formula must be matched by a different garment in the look. */
 export const FORMULAS: Formula[] = [
   { name: 'Blazer and jeans', mood: ['casual', 'party'], pieces: [['outerwear', /blazer/], ['bottoms', /jeans|denim/], ['tops', any]], why: 'Sharp on top and relaxed below' },
@@ -57,6 +58,8 @@ export const FORMULAS: Formula[] = [
   { name: 'Kurti and palazzo', pieces: [['dresses', /kurt[ai]/], ['bottoms', /palazzo|trousers/]], why: 'A long line over a wide leg' },
   { name: 'Kurti and jeans', mood: ['casual'], pieces: [['tops', /kurt[ai]/], ['bottoms', /jeans/]], why: 'Indo-western and easy to move in' },
   { name: 'Kurti and jeans', mood: ['casual'], pieces: [['dresses', /kurt[ai]/], ['bottoms', /jeans/]], why: 'Indo-western and easy to move in' },
+  { name: 'Open shirt over a tee', mood: ['casual'], pieces: [['outerwear', SHIRT], ['tops', /t-?shirt|\btee\b|tank|cami|crop|sleeveless/]], why: 'An unbuttoned shirt works like a light jacket' },
+  { name: 'Dress and open shirt', mood: ['casual'], pieces: [['dresses', any], ['outerwear', SHIRT]], why: 'An unbuttoned shirt makes a dress more relaxed' },
   { name: 'Festive drape', mood: ['party', 'formal'], pieces: [['dresses', /saree|lehenga|anarkali/], ['accessories', /jewel|earring|bangle|clutch|handbag/]], why: 'Let the drape lead and add one shine' },
   { name: 'Dress and jacket', mood: ['casual', 'party'], pieces: [['dresses', any], ['outerwear', /jacket|blazer|cardigan/]], why: 'A short layer gives a dress some shape' },
   { name: 'Dress and boots', mood: ['casual', 'party'], pieces: [['dresses', /dress|gown/], ['shoes', /boots/]], why: 'Soft with something tougher' },

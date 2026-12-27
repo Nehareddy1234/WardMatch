@@ -1,12 +1,13 @@
 import type { Fit } from './mannequin-fit';
 
 export type Look = 'flat' | 'held' | 'ghost';
-type Suggestion = { category: string | null; color: string; tags: string[]; needs_bottom: boolean; confidence: number; needs_review: boolean; guesses?: Record<string, string> };
+type Suggestion = { category: string | null; color: string; tags: string[]; needs_bottom: boolean; confidence: number; needs_review: boolean; guesses?: Record<string, string>; /** Read by the photo service, which is reliable. */ read?: boolean };
 export type PhotoService = { url: string; code: string };
 /** Each job of public/photo/worker.js: what goes in, what comes out. Pictures are base64. */
 export type PhotoJobs = {
   clean: [{ image: string }, { image_b64: string; cropped: boolean }];
   classify: [{ image: string }, Suggestion];
+  read: [{ image: string; service: PhotoService }, Suggestion];
   cutout: [{ image: string; enhance: boolean }, { image_b64: string; fit: Fit }];
   enhance: [{ image: string }, { image_b64: string }];
   rotate: [{ image: string; degrees: number }, { image_b64: string }];
@@ -56,15 +57,20 @@ export function lookPrompt(look: Look, category?: string, tags: string[] = []): 
     + 'Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Plain white background.';
 }
 
-/** Worn look for the small model of photo-service/, which draws a stand or a person as soon as the words hint at one. */
-export function packshotPrompt(category?: string, tags: string[] = []): string {
-  if (category === 'shoes' || category === 'accessories') return lookPrompt('ghost', category, tags);
+/**
+ * Worn look for the small model of photo-service/, which draws a stand or a person as soon as the words hint at one.
+ * It draws on a bright backdrop that cutFromKey() removes, because white clothes get lost on white.
+ */
+export function packshotPrompt(category?: string, tags: string[] = [], color = ''): string {
+  const key = /green|olive|teal|mint|sage|lime|turquoise|emerald|aqua|cyan/i.test(color) ? 'flat bright magenta (#ff00c8)' : 'flat bright green (#00c040)';
+  const backdrop = `The whole background is one single even colour, ${key}, with no shadow, gradient or reflection.`;
+  if (category === 'shoes' || category === 'accessories') return lookPrompt('ghost', category, tags).replace('Plain white background.', backdrop);
   const noun = garmentNoun(category, tags), bottoms = category === 'bottoms';
   const shape = bottoms ? 'gentle folds and light shading, waistband level at the top. The waistband is open and empty: through it you see only the inside back'
     : 'rounded shoulders, a softly shaped waist, gentle folds and light shading, sleeves, if it has any, hanging relaxed at the sides. The neckline is open and empty: through it you see only the inside back';
-  return `Isolated packshot of only this ${noun}, cut out on pure white. Iron it: remove all wrinkles. Upright, symmetrical, front view, filled out in a natural 3D shape with ${shape} of the ${noun}. It must stay the same ${noun}. Remove any hanger. `
+  return `Isolated packshot of only this ${noun}, cut out on a ${key} chroma key background. Iron it: remove all wrinkles. Upright, symmetrical, front view, filled out in a natural 3D shape with ${shape} of the ${noun}. It must stay the same ${noun}. Remove any hanger. `
     + (bottoms ? '' : 'Keep it open or closed as it is. Do not add or remove sleeves, collar or buttons. ')
-    + `Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. Pure white everywhere around it, above the ${bottoms ? 'waistband' : 'neckline'} and below the hem.`;
+    + `Brighten the light. Keep the same width, proportions, full length, colour, fabric, pattern size, trims, embroidery and print exactly the same. ${backdrop}`;
 }
 
 export const refinePrompt = (instruction: string, category?: string, tags: string[] = []) =>

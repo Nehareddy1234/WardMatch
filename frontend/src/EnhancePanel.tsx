@@ -21,6 +21,7 @@ type Props = {
   /** What the piece is, so an AI redraw keeps it that way. Redrawing waits until the type is picked. */
   category?: string;
   tags?: string;
+  color?: string;
   /** Set where the screen has no type picker. */
   typeOptional?: boolean;
   /** How the current photo was made, when it was enhanced automatically. */
@@ -31,7 +32,7 @@ type Job = { kind: 'look' } | { kind: 'refine' };
 // Agreed once per app session for the free service; paid runs ask every time.
 let agreedToUpload = false;
 
-export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShowBefore, onBusy, disabled, category, tags, typeOptional, autoMade }: Props) {
+export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShowBefore, onBusy, disabled, category, tags, color, typeOptional, autoMade }: Props) {
   const [info, setInfo] = useState<{ configured: boolean; paid: boolean; provider?: string }>({ configured: false, paid: false });
   const [look, setLook] = useState<GeminiLook>('ghost');
   const [more, setMore] = useState(false);
@@ -60,7 +61,7 @@ export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShow
     // "Try again" restarts from the real photo so AI changes do not pile up.
     const source = job.kind === 'refine' ? current : before || current;
     const result = await api.reshapePhoto(source, look, job.kind === 'refine' ? change.trim() : undefined,
-      { category, tags: (tags || '').split(',').map(t => t.trim()).filter(Boolean) });
+      { category, tags: (tags || '').split(',').map(t => t.trim()).filter(Boolean), color });
     onChange(result, before || current, 'redrawn');
     setMade('redrawn');
     if (job.kind === 'refine') setChange('');

@@ -14,6 +14,7 @@ def test_outfit_completeness():
     assert not server.valid_outfit([piece("t", "tops"), piece("s", "shoes")])
     assert server.valid_outfit([piece("t", "tops"), piece("b", "bottoms")])
     assert server.valid_outfit([piece("d", "dresses")])
+    assert server.valid_outfit([piece("d", "dresses"), piece("b", "bottoms")])
     assert not server.valid_outfit([piece("d", "dresses", True)])
 
 

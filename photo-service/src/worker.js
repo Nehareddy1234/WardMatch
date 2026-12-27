@@ -64,8 +64,8 @@ export default {
     if (request.method !== 'POST') return answer(405, { error: 'method' });
     if (+(request.headers.get('Content-Length') || MAX_BYTES + 1) > MAX_BYTES) return answer(413, { error: 'size' });
 
-    let image, prompt, job;
-    try { const form = await request.formData(); image = form.get('image'); prompt = String(form.get('prompt') || '').slice(0, 2000); job = form.get('job'); } catch { /* answered below */ }
+    let image, prompt, job, more = [], tall = false;
+    try { const form = await request.formData(); image = form.get('image'); prompt = String(form.get('prompt') || '').slice(0, 2000); job = form.get('job'); more = form.getAll('more').filter(f => f instanceof File).slice(0, 3); tall = form.get('shape') === 'tall'; } catch { /* answered below */ }
     if (!(image instanceof File) || (!prompt && job !== 'read')) return answer(400, { error: 'input' });
 
     const failed = e => {
@@ -80,8 +80,10 @@ export default {
     const form = new FormData();
     form.append('prompt', prompt);
     form.append('input_image_0', image, 'garment.png');
-    form.append('width', '1024');
-    form.append('height', '1024');
+    more.forEach((file, i) => form.append(`input_image_${i + 1}`, file, 'garment.png'));
+    // Both are about one megapixel, the least that is charged for.
+    form.append('width', tall ? '832' : '1024');
+    form.append('height', tall ? '1216' : '1024');
     const packed = new Response(form);
     try {
       const made = await env.AI.run(MODEL, { multipart: { body: packed.body, contentType: packed.headers.get('Content-Type') } });

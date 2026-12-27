@@ -80,9 +80,9 @@ export default function OutfitDetail() {
       <View style={wide && { flexDirection: 'row', gap: SP.xxxl, alignItems: 'flex-start' }}>
         <View style={wide && { flex: 1 }}>
           <View style={s.chips}>
-            <Chip label="Mannequin" active={tab === 'mannequin'} onPress={() => setTab('mannequin')} testID="outfit-tab-mannequin" />
+            <Chip label="Worn" active={tab === 'mannequin'} onPress={() => setTab('mannequin')} testID="outfit-tab-mannequin" />
             <Chip label="Flat lay" active={tab === 'flatlay'} onPress={() => setTab('flatlay')} testID="outfit-tab-flatlay" />
-            <Chip label="Try it on" active={tab === 'tryon'} onPress={() => setTab('tryon')} testID="outfit-tab-tryon" />
+            {(hasKey || !!o.tryon_path) && <Chip label="Try it on" active={tab === 'tryon'} onPress={() => setTab('tryon')} testID="outfit-tab-tryon" />}
           </View>
           {tab === 'mannequin' ? <View style={{ gap: SP.md }}>
             <Mannequin items={o.items || []} tucked={o.tucked} onPhotos={async () => { const fresh = await api.getOutfit(o.id); if (fresh) setO(fresh); }} />

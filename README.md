@@ -52,6 +52,8 @@ connect it under You, Shop photos.
 - View outfits as collages of the actual garment photos and bookmark them.
 - See an outfit on a mannequin. Your photos are cut out by the local Python service and layered
   in place; nothing is redrawn by AI unless you ask. Each cutout is made once, then stored with the piece.
+- See an outfit really worn, on one of five made-up people of different builds (needs your own
+  `photo-service/`). It shows the look and drape, not whether a size fits. Finished pictures stay on the device.
 - Optionally turn mannequin clothes into ironed shop photos with AI (opt-in; sends those photos to the
   configured image service). They then show in the closet too; the real photos are kept
   and **Use my real photo** switches back.
@@ -133,6 +135,7 @@ Physical-device and paid-provider tests have not been run for this revision.
 - `frontend/src/local-stylist.ts`: pure local matching and advice rules.
 - `frontend/src/OutfitCollage.tsx`: photo-based local previews.
 - `frontend/app/studio.tsx`, `frontend/src/Mannequin.tsx`, `frontend/src/mannequin-fit.ts`: mix and match, and garment placement.
+- `frontend/src/OnPerson.tsx`, `frontend/public/people/`: the outfit on a person. The people are AI-made.
 - `frontend/scripts/make_mannequin.py`: draws the mannequin image; keep its landmarks in step with `BODY`.
 - `backend/garment_cutout.py`: transparent cutouts and proportions. If Windows blocks a `rembg` dependency,
   `product_photo.py` runs the downloaded model directly with ONNX Runtime.

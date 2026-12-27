@@ -122,7 +122,7 @@ async function recognise(image) {
 async function callService({ url, code }, image, fields) {
   const form = new FormData();
   form.append('image', image, 'garment');
-  for (const [name, value] of Object.entries(fields)) form.append(name, value);
+  for (const [name, value] of Object.entries(fields)) for (const one of [value].flat()) form.append(name, one);
   const r = await fetch(url, { method: 'POST', body: form, headers: { Authorization: `Bearer ${code}` }, signal: AbortSignal.timeout(120000) });
   if (r.status === 401) throw new Error('code refused');
   if (r.status === 429) { // the free allowance starts again at 00:00 UTC
@@ -171,7 +171,38 @@ async function askSpace(png, prompt, token) {
   }
 }
 
+/** Asks twice, and says plainly what went wrong. */
+async function patiently(ask) {
+  for (let go = 0; ; go++) {
+    try { return await ask(); } catch (e) {
+      const text = String(e?.message || e);
+      if (text === 'code refused') throw new Error('Your photo service did not accept its code. Connect it again under You, Shop photos.');
+      if (/quota|exceeded/i.test(text)) {
+        const wait = text.match(/in (\d+):(\d\d):\d\d/);
+        throw new Error(`Today's free AI redraw limit is used up. ${wait ? `Try again in about ${+wait[1]} h ${+wait[2]} min.` : 'It resets 24 hours after your first use.'}`);
+      }
+      if (go) throw new Error('The free AI is busy or offline. Try again in a minute.');
+    }
+  }
+}
+
+/** Pieces side by side on white, small enough to count as one tile of the free allowance. */
+async function sheet(images) {
+  const s = surface(512, 512, true), cols = Math.ceil(Math.sqrt(images.length)), rows = Math.ceil(images.length / cols), w = 512 / cols, h = 512 / rows;
+  for (const [n, image] of images.entries()) {
+    const pic = await open(image), k = Math.min((w - 16) / pic.width, (h - 16) / pic.height);
+    s.ctx.drawImage(pic, (n % cols) * w + (w - pic.width * k) / 2, Math.floor(n / cols) * h + (h - pic.height * k) / 2, pic.width * k, pic.height * k);
+  }
+  return s.canvas.convertToBlob({ type: 'image/jpeg', quality: .93 });
+}
+
 const jobs = {
+  async dress({ person, pictures, prompt, service }) {
+    const model = await fetch(new URL(`../people/${person}.jpg`, import.meta.url));
+    if (!model.ok) throw new Error('Could not load the model. Check your internet and try again.');
+    const body = await model.blob(), more = await Promise.all(pictures.map(sheet));
+    return patiently(() => callService(service, body, { prompt, shape: 'tall', more }));
+  },
   async clean({ image }) {
     const s = draw(await open(image), 1024), pic = await segment(s), { data, width: w, height: h } = pic;
     // Cloth running along a photo edge means part of it is missing.
@@ -222,18 +253,7 @@ const jobs = {
   async redraw({ image, prompt, category, refining, token, service }) {
     // Redrawing the photo here also drops hidden data such as where it was taken.
     const source = draw(await open(image), 1024), png = await source.canvas.convertToBlob({ type: 'image/png' });
-    let made;
-    for (let go = 0; !made; go++) {
-      try { made = await (service ? askService(service, png, prompt) : askSpace(png, prompt, token)); } catch (e) {
-        const text = String(e?.message || e);
-        if (text === 'code refused') throw new Error('Your photo service did not accept its code. Connect it again under You, Shop photos.');
-        if (/quota|exceeded/i.test(text)) {
-          const wait = text.match(/in (\d+):(\d\d):\d\d/);
-          throw new Error(`Today's free AI redraw limit is used up. ${wait ? `Try again in about ${+wait[1]} h ${+wait[2]} min.` : 'It resets 24 hours after your first use.'}`);
-        }
-        if (go) throw new Error('The free AI is busy or offline. Try again in a minute.');
-      }
-    }
+    const made = await patiently(() => service ? askService(service, png, prompt) : askSpace(png, prompt, token));
     const s = draw(await createImageBitmap(made), 1024), pic = pixels(s);
     const cut = !!service && M.cutFromKey(pic);
     if (!cut) M.whitenBackdrop(pic);

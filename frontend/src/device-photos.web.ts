@@ -36,3 +36,21 @@ export const devicePhotos: DevicePhotos | null = typeof Worker === 'undefined' |
   });
 
 export const serviceless = !process.env.EXPO_PUBLIC_BACKEND_URL && typeof location !== 'undefined' && !['localhost', '127.0.0.1'].includes(location.hostname);
+
+export const personPhoto = (person: string) => `${process.env.EXPO_BASE_URL || ''}/people/${person}.jpg`;
+
+// Not named wardmatch-*, which the service worker clears on every update.
+const LOOKS = 'looks-on-a-person', MOST = 60;
+const lookUrl = (key: string) => `${location.origin}/look?${encodeURIComponent(key)}`;
+const readUrl = (blob: Blob) => new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result as string); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
+export const keptLook = async (key: string): Promise<string | null> => {
+  try { const hit = await (await caches.open(LOOKS)).match(lookUrl(key)); return hit ? await readUrl(await hit.blob()) : null; } catch { return null; }
+};
+export const keepLook = async (key: string, image_b64: string): Promise<void> => {
+  try {
+    const cache = await caches.open(LOOKS);
+    await cache.delete(lookUrl(key));
+    await cache.put(lookUrl(key), await fetch(`data:image/jpeg;base64,${image_b64}`));
+    for (const old of (await cache.keys()).slice(0, -MOST)) await cache.delete(old);
+  } catch { /* Shown once, and can be made again. */ }
+};

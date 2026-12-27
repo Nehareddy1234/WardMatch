@@ -4,7 +4,9 @@ import { api, WardrobeItem } from './api';
 import { errorMessage } from './toast';
 import { asWorn, isButtonUp, lacksBottoms } from './outfit-rules';
 import { BODY, Fit, placeGarment, visibleBox } from './mannequin-fit';
-import { Txt, Button, TextButton } from './ui';
+import { Txt, Button, Chip, TextButton } from './ui';
+import { OnPerson } from './OnPerson';
+import { devicePhotos } from './device-photos';
 import { itemName } from './Rail';
 import { C, SP } from './theme';
 
@@ -17,6 +19,8 @@ const OPEN = { gap: 28, turn: 3 };
 
 // Agreed once per app session for the free service; paid runs ask every time.
 let agreed = false;
+// Which of the two was looked at last, kept while the app is open.
+let lastView: 'person' | 'mannequin' = 'mannequin';
 
 type Cutout = { uri: string; fit: Fit };
 const pct = (n: number, of: number) => `${(n / of) * 100}%` as const;
@@ -28,6 +32,12 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
   const [attempt, setAttempt] = useState(0);
   // Keep the whole figure visible above the action bar, head to shoes.
   const maxWidth = Math.min(400, Math.max(230, (useWindowDimensions().height - 270) * BODY.width / BODY.height));
+  const [view, setView] = useState(lastView);
+  const [startNow, setStartNow] = useState(false);
+  const show = (next: typeof view, start = false) => {
+    setStartNow(start);
+    lastView = next; setView(next);
+  };
   const done = useRef(cutouts);
   done.current = cutouts;
   const key = items.map(i => `${i.id}:${i.image_path.length}:${i.image_path.slice(-24)}`).join('|');
@@ -83,8 +93,14 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
   const waiting = items.filter(i => !cutouts[i.id]);
   const worn = asWorn(items), sample = lacksBottoms(items);
   const accessories = items.filter(i => i.category === 'accessories');
+  const choice = !!devicePhotos && <View style={[s.row, { gap: SP.sm, marginBottom: SP.md }]}>
+    <Chip label="On a person" active={view === 'person'} onPress={() => show('person')} testID="view-person" />
+    <Chip label="On the mannequin" active={view === 'mannequin'} onPress={() => show('mannequin')} testID="view-mannequin" />
+  </View>;
+  if (devicePhotos && view === 'person') return <View>{choice}<OnPerson items={items} tucked={tucked} maxWidth={maxWidth} startNow={startNow} /></View>;
   return (
     <View>
+      {choice}
       <View style={[s.stage, { maxWidth }]} testID="mannequin" accessible accessibilityRole="image" accessibilityLabel={`Mannequin wearing ${items.map(itemName).join(', ') || 'nothing'}`}>
         <Image source={require('@/assets/images/mannequin.png')} style={s.body} resizeMode="stretch" />
         {sample && (p => <Image source={require('@/assets/images/sample-bottoms.png')} resizeMode="stretch" testID="sample-bottoms" style={{ position: 'absolute', zIndex: p.z,
@@ -121,7 +137,8 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
             <Txt>{paid ? 'This sends the photos of these clothes to Google and is billed to your Gemini API account.' : own ? 'This sends the photos of these clothes to your own Cloudflare photo service.' : 'This sends the photos of these clothes to a free public Hugging Face demo, run by a third party.'}</Txt>
             <View style={s.row}><Button label="Send photos" onPress={iron} testID="iron-confirm" /><TextButton label="Cancel" onPress={() => setAsking(false)} /></View>
           </> : <>
-            {canIron && plain.length > 0 && !waiting.length && <Button label="Make them shop photos" icon="star" kind="highlight" testID="iron-btn" onPress={() => (paid || !agreed ? setAsking(true) : iron())} />}
+            {!!devicePhotos && items.length > 0 && !waiting.length && <Button label="See it on a person" icon="user" kind="highlight" onPress={() => show('person', true)} testID="see-on-person" />}
+            {canIron && plain.length > 0 && !waiting.length && <Button label="Make them shop photos" icon="star" kind="secondary" testID="iron-btn" onPress={() => (paid || !agreed ? setAsking(true) : iron())} />}
             {ironed.length > 0 && <><Txt kind="small" color={C.muted} style={{ textAlign: 'center' }}>AI made these pictures. Small details can differ from the real pieces.</Txt><TextButton label="Use my real photos" onPress={backToReal} testID="iron-undo" /></>}
           </>}
         {!!error && !waiting.length && <Txt accessibilityRole="alert" color={C.error}>{error}</Txt>}

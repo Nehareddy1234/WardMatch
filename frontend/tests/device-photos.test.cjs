@@ -139,3 +139,19 @@ test('white embroidery at the edge is not cut out with the background', async ()
   assert.equal(pic.data[(130 * w + 150) * 4 + 3], 255);
   assert.equal(pic.data[(10 * w + 10) * 4 + 3], 0);
 });
+
+test('a person is dressed in every piece with at most three pictures of clothes', () => {
+  const { dressPlan } = load('src/photo-prompts.ts');
+  const p = (category, tags = [], extra = {}) => ({ category, tags, color: '', ...extra });
+  const full = dressPlan([p('shoes', ['sneakers']), p('outerwear', ['shirt'], { open: true, color: 'blue' }), p('bottoms', ['trousers']), p('tops', ['t-shirt'], { color: 'white' }), p('accessories', ['handbag'])]);
+  assert.deepEqual(full.groups, [[3], [2], [1, 0, 4]]);
+  assert.match(full.prompt, /white t-shirt from image 2.*trousers from image 3.*open and unbuttoned.*sneakers from image 4; the handbag from image 4/);
+  assert.doesNotMatch(full.prompt, /Keep the white sneakers/);
+  const kurti = dressPlan([p('tops', ['kurti'])]);
+  assert.match(kurti.prompt, /kurti from image 2, worn loose.*plain blue jeans/);
+  const dress = dressPlan([p('dresses')]);
+  assert.match(dress.prompt, /no trousers under the dress/);
+  assert.doesNotMatch(dress.prompt, /blue jeans/);
+  assert.match(dressPlan([p('tops'), p('bottoms')], true).prompt, /tucked in at the waist/);
+  assert.ok(full.prompt.length < 2000, 'the service cuts longer prompts');
+});

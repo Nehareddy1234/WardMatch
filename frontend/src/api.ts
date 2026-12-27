@@ -1,11 +1,11 @@
-import { asWorn } from './outfit-rules';
+import { asWorn, isButtonUp } from './outfit-rules';
 import { matchOutfit, listPieces, localAdvice, improveOutfit, MatchOptions } from './local-stylist';
 import { wearCounts } from './wear';
 import type { Fit } from './mannequin-fit';
 export type { OutfitTip, Weather, MatchOptions } from './local-stylist';
 import { Platform } from 'react-native';
-import { devicePhotos, serviceless } from './device-photos';
-import { lookPrompt, packshotPrompt, refinePrompt, type PhotoService } from './photo-prompts';
+import { devicePhotos, keepLook, keptLook, serviceless } from './device-photos';
+import { dressPlan, lookPrompt, packshotPrompt, refinePrompt, type PhotoService } from './photo-prompts';
 import * as FileSystem from 'expo-file-system/legacy';
 import { storage } from './utils/storage';
 import { localDb, saveImage, WardrobeItem, Outfit, ChatMessage, ColorAnalysis } from './utils/local-db';
@@ -170,6 +170,30 @@ const editList = async (key: string, id: string, on: boolean) => {
 };
 let finishing = false;
 
+/** Pictures being made now, so another screen can wait for the same one. */
+const dressing = new Map<string, Promise<string>>();
+
+/** The made-up people in public/people/. */
+export const PEOPLE = [
+  { id: 'slim', label: 'Slim woman' }, { id: 'woman', label: 'Average woman' }, { id: 'curvy', label: 'Fuller woman' },
+  { id: 'man', label: 'Average man' }, { id: 'broad', label: 'Larger man' },
+];
+
+async function drawOnPerson(items: WardrobeItem[], tucked: boolean, person: string, key: string): Promise<string> {
+  const service = await ownService();
+  if (!devicePhotos || !service) throw new Error('Connect your photo service first, under You, Shop photos.');
+  const worn = asWorn(items), { groups, prompt } = dressPlan(worn.map(i => ({ ...i, open: i.category === 'outerwear' && isButtonUp(i) })), tucked);
+  const pictures: string[][] = [];
+  for (const group of groups) {
+    const sheet: string[] = [];
+    for (const n of group) sheet.push((await itemToPayload({ ...items[n], image_path: (await api.cutout(items[n])).uri })).image_b64);
+    pictures.push(sheet);
+  }
+  const { image_b64 } = await devicePhotos('dress', { person, pictures, prompt, service });
+  await keepLook(key, image_b64);
+  return `data:image/jpeg;base64,${image_b64}`;
+}
+
 export const api = {
   // Key & Settings
   getApiKey: async () => await storage.secureGet(SECURE_KEY, null),
@@ -270,6 +294,23 @@ export const api = {
   },
   getAutoAI: async () => (await storage.getItem('auto_ai_enhance', null)) !== 'off',
   setAutoAI: async (on: boolean) => { await storage.setItem('auto_ai_enhance', on ? 'on' : 'off'); },
+
+  /** Dressing a person takes several pictures at once, which only the person's own photo service accepts. */
+  canDressPerson: async () => !!devicePhotos && !!await ownService(),
+  getPerson: async (): Promise<string> => { const id = await storage.getItem('dress_person', null); return PEOPLE.some(p => p.id === id) ? id! : 'woman'; },
+  setPerson: async (id: string) => { await storage.setItem('dress_person', id); },
+  /** Changes with anything that changes the picture. */
+  lookKey: (items: WardrobeItem[], tucked: boolean, person: string) => [person, tucked ? 'tucked' : 'loose',
+    ...asWorn(items).map(i => `${i.id}:${i.category}:${i.color}:${i.tags.join(',')}:${i.image_path.length}${i.image_path.slice(-24)}:${i.cutout_fit?.ironed ? i.cutout_path?.length : 0}`).sort()].join('|'),
+  lookOnPerson: (key: string) => keptLook(key),
+  isDressing: (key: string) => dressing.has(key),
+  dressPerson: (items: WardrobeItem[], tucked: boolean, person: string): Promise<string> => {
+    const key = api.lookKey(items, tucked, person), running = dressing.get(key);
+    if (running) return running;
+    const work = drawOnPerson(items, tucked, person, key).finally(() => dressing.delete(key));
+    dressing.set(key, work);
+    return work;
+  },
 
   // Offline: softens creases on the real photo, nothing is redrawn.
   enhancePhoto: async (image_b64: string): Promise<string> => {

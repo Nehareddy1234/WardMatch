@@ -28,6 +28,13 @@ The development server serves the app bundle; it is not an AI backend.
 A built native app runs the core features offline. The web app needs its assets loaded
 from the development server or static host; offline page reload/PWA caching is not implemented.
 
+## Install as an app
+
+The web app is published at <https://nehareddy1234.github.io/WardMatch/> by `.github/workflows/pages.yml` on every
+push to `main` (the repository must be public and Pages set to **GitHub Actions**). Open it in Chrome and press
+**Install**. Each device keeps its own closet. Background removal, enhancement and mannequin pictures need the photo
+service running on the same computer; without it, add photos with **Remove background** off.
+
 ## No-key features
 
 - Import or photograph garments. Review automatic local labels, or enter category, color and tags manually.

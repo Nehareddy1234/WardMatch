@@ -182,9 +182,119 @@ function borrowEdges(data, w, h, solid, replace, sigma) {
   }
 }
 
+/** Groups of touching pixels, as lists of positions. */
+function groups(mask, w, h) {
+  const seen = new Uint8Array(mask.length), found = [];
+  for (let s = 0; s < mask.length; s++) if (mask[s] && !seen[s]) {
+    const list = [s]; seen[s] = 1;
+    for (let n = 0; n < list.length; n++) {
+      const i = list[n], x = i % w;
+      for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < mask.length && mask[j] && !seen[j]) { seen[j] = 1; list.push(j); }
+    }
+    found.push(list);
+  }
+  return found.sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Finds what is not clothing in the model's mask: things behind the garment the model was unsure of, and the hanger.
+ * Returns the mask without them, and where a hanger's bar crosses the cloth. Only drops what looks unlike the garment.
+ */
+export function dropClutter(pic, mask) {
+  const { data, width: W, height: H } = pic, k = Math.min(1, 320 / Math.max(W, H)), w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k)), n = w * h;
+  // Work on a small copy: quick, and fine patterns blend into the cloth's overall colour.
+  const seen = new Float32Array(n), sure = new Float32Array(n), rgb = [0, 1, 2].map(() => new Float32Array(n));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, j = Math.min(h - 1, Math.floor(y * k)) * w + Math.min(w - 1, Math.floor(x * k));
+    seen[j]++; sure[j] += mask[i];
+    for (let c = 0; c < 3; c++) rgb[c][j] += data[i * 4 + c];
+  }
+  const lab = Array.from({ length: n }, (_, j) => { sure[j] /= seen[j] || 1; return toLab(...rgb.map(c => Math.round(c[j] / (seen[j] || 1)))); });
+  const none = { mask, bar: null }, on = Uint8Array.from(sure, v => v > .35 ? 1 : 0), firm = Uint8Array.from(sure, v => v > .9 ? 1 : 0);
+  const body = groups(erode(firm, w, h, 3), w, h)[0];
+  if (!body || body.length < .02 * n) return none;
+  let left = w, right = 0, top = h, bottom = 0;
+  for (const j of body) { const x = j % w, y = Math.floor(j / w); left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
+  const wide = right - left + 1;
+
+  // The garment's own colours: every one covering at least a hundredth of it.
+  const key = ([l, a, b]) => `${Math.round(l / 12)},${Math.round(a / 10)},${Math.round(b / 10)}`, count = new Map();
+  for (const j of body) count.set(key(lab[j]), (count.get(key(lab[j])) || 0) + 1);
+  const own = [...count].filter(([, c]) => c >= .01 * body.length).map(([name]) => name.split(',').map((v, i) => v * (i ? 10 : 12)));
+  const far = (p, q) => Math.hypot((p[0] - q[0]) * .7, p[1] - q[1], p[2] - q[2]);
+  const foreign = Uint8Array.from(lab, p => own.every(q => far(p, q) > 17) ? 1 : 0);
+
+  const drop = new Uint8Array(n);
+  // Unsure over more than an edge's width, and not in the garment's colours.
+  const unsure = Uint8Array.from(on, (v, j) => v && sure[j] < .9 ? 1 : 0), broad = dilate(erode(unsure, w, h, 2), w, h, 4);
+  for (let j = 0; j < n; j++) if (unsure[j] && broad[j] && foreign[j]) drop[j] = 1;
+
+  // Something else hanging beside the garment's shoulders. A set's top half sits above the middle, so it stays.
+  const reach = Math.max(3, Math.round(wide * .03));
+  for (const list of groups(erode(Uint8Array.from(on, (v, j) => v && foreign[j] && !drop[j] ? 1 : 0), w, h, reach), w, h)) {
+    const x = list.reduce((sum, j) => sum + j % w, 0) / list.length, y = list.reduce((sum, j) => sum + Math.floor(j / w), 0) / list.length;
+    if (y > top + (bottom - top) * .12 || Math.abs(x - (left + right) / 2) < wide * .25 || list.length > .35 * body.length) continue;
+    const part = new Uint8Array(n);
+    for (const j of list) part[j] = 1;
+    const whole = dilate(part, w, h, reach + 3);
+    for (let j = 0; j < n; j++) if (whole[j] && on[j] && foreign[j]) drop[j] = 1;
+  }
+
+  // A hanger: a narrow hook rising above the middle of the garment, and whatever of its colour joins it.
+  const r = Math.max(2, Math.round(wide * .035)), thick = dilate(erode(on, w, h, r), w, h, r + 1);
+  const thin = Uint8Array.from(on, (v, j) => v && !thick[j] && !drop[j] && j % w > left + wide * .25 && j % w < right - wide * .25 && Math.floor(j / w) < top + (bottom - top) * .2 ? 1 : 0);
+  let steel = null;
+  for (const list of groups(thin, w, h)) {
+    if (list.length < 8) break;
+    const ys = list.map(j => Math.floor(j / w)), up = Math.min(...ys), tall = Math.max(...ys) - up + 1;
+    const hook = list.filter(j => Math.floor(j / w) < up + tall * .4).map(j => j % w), span = Math.max(...hook) - Math.min(...hook) + 1;
+    // Straps rise beside the middle, a hook from it.
+    if (Math.abs((Math.max(...hook) + Math.min(...hook)) / 2 - (left + right) / 2) > wide * .12) continue;
+    if (tall < wide * .06 || span > wide * .18 || up >= top) continue;
+    const mostly = list.filter(j => foreign[j]).length > .5 * list.length;
+    if (!mostly && (span > wide * .12 || tall < wide * .1)) continue;
+    for (const j of list) drop[j] = 1;
+    if (mostly) steel = [0, 1, 2].map(c => quantile(list.filter(j => foreign[j]).map(j => lab[j][c]), .5));
+    break;
+  }
+  let bar = null;
+  if (steel) {
+    const alike = Uint8Array.from(lab, (p, j) => on[j] && foreign[j] && far(p, steel) < 28 && Math.floor(j / w) < top + (bottom - top) * .35 ? 1 : 0);
+    const below = body.filter(j => far(lab[j], steel) < 22 && Math.floor(j / w) >= top + (bottom - top) * .35).length;
+    if (below < .003 * body.length) {
+      // Its arms at the edge go; the bar across the inside of the neck is painted over.
+      const outside = dilate(Uint8Array.from(on, (v, j) => !v || drop[j] ? 1 : 0), w, h, 2);
+      for (const list of groups(alike, w, h)) {
+        if (list.length > .05 * body.length) continue;
+        if (list.filter(j => outside[j]).length > .3 * list.length || list.some(j => Math.floor(j / w) < top)) for (const j of list) drop[j] = 1;
+        else { bar ||= new Uint8Array(n); for (const j of list) bar[j] = 1; }
+      }
+    }
+  }
+  if (!drop.some(Boolean) && !bar) return none;
+  // Slivers left between what was dropped and the garment.
+  const beside = dilate(drop, w, h, 2);
+  for (const list of groups(Uint8Array.from(on, (v, j) => v && foreign[j] && !drop[j] && Math.floor(j / w) < top + (bottom - top) * .12 ? 1 : 0), w, h))
+    if (list.length < .05 * body.length && list.some(j => beside[j]) && list.some(j => Math.floor(j / w) < top)) for (const j of list) drop[j] = 1;
+  // The soft rim of what was dropped goes too, up to the garment's own colours.
+  const near = dilate(drop, w, h, 3);
+  for (let j = 0; j < n; j++) if (near[j] && (foreign[j] || sure[j] < .6)) drop[j] = 1;
+  const big = m => { const soft = blur(m, w, h, .7); return Float32Array.from({ length: W * H }, (_, i) => {
+    const x = Math.min(w - 1, Math.max(0, (i % W + .5) * k - .5)), y = Math.min(h - 1, Math.max(0, (Math.floor(i / W) + .5) * k - .5)), a = Math.floor(x), b = Math.floor(y), c = Math.min(w - 1, a + 1), d = Math.min(h - 1, b + 1), u = x - a, v = y - b;
+    return (soft[b * w + a] * (1 - u) + soft[b * w + c] * u) * (1 - v) + (soft[d * w + a] * (1 - u) + soft[d * w + c] * u) * v;
+  }); };
+  const gone = big(drop);
+  return { mask: Float32Array.from(mask, (m, i) => m * Math.min(1, Math.max(0, 1.5 - 2.5 * gone[i]))), bar: bar && big(dilate(bar, w, h, 1)) };
+}
+
 /** Uses the model's mask (0..1). Changes the picture in place. */
 export function applyMask(pic, mask) {
   const { data, width: w, height: h } = pic;
+  const tidy = dropClutter(pic, mask);
+  // Buttons, dots and beads the model took for background: tiny holes with cloth all around.
+  mask = Float32Array.from(tidy.mask);
+  for (const hole of groups(Uint8Array.from(mask, m => m > .9 ? 0 : 1), w, h)) if (hole.length < .0006 * w * h) for (const i of hole) mask[i] = 1;
+  if (tidy.bar) borrowEdges(data, w, h, Uint8Array.from(mask, (m, i) => m > .9 && tidy.bar[i] < .02 ? 1 : 0), i => tidy.bar[i] > .15, Math.max(3, w * .012));
   const alpha = Float32Array.from(mask, m => Math.min(1, Math.max(0, (m - .1) / .8)));
   borrowEdges(data, w, h, Uint8Array.from(alpha, a => a > .98 ? 1 : 0), i => alpha[i] < .98, 3);
   const kept = keepParts(dropThreads(Uint8Array.from(alpha, a => Math.round(a * 255)), w, h), w, h);

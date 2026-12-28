@@ -155,3 +155,27 @@ test('a person is dressed in every piece with at most three pictures of clothes'
   assert.match(dressPlan([p('tops'), p('bottoms')], true).prompt, /tucked in at the waist/);
   assert.ok(full.prompt.length < 2000, 'the service cuts longer prompts');
 });
+
+test('hangers, hooks and things hanging beside a garment are not kept', async () => {
+  const M = await maths, w = 320, h = 400, navy = [20, 30, 90], yellow = [250, 200, 40], wall = [215, 205, 190], cloth = [180, 140, 135];
+  const shirt = (x, y) => x >= 80 && x < 240 && y >= 120 && y < 350, hook = (x, y) => x >= 157 && x < 163 && y >= 60 && y < 122, bar = (x, y) => x >= 135 && x < 185 && y >= 150 && y < 155;
+  const beside = (x, y) => x >= 30 && x < 95 && y >= 40 && y < 118, rail = (x, y) => y >= 60 && y < 72 && x >= 100;
+  const scene = paint(w, h, (x, y) => bar(x, y) || hook(x, y) ? yellow : shirt(x, y) ? navy : beside(x, y) || rail(x, y) ? cloth : wall);
+  const mask = Float32Array.from({ length: w * h }, (_, i) => { const x = i % w, y = Math.floor(i / w); return shirt(x, y) || hook(x, y) || beside(x, y) ? 1 : rail(x, y) ? .6 : 0; });
+  M.applyMask(scene, mask);
+  const a = (x, y) => scene.data[(y * w + x) * 4 + 3];
+  assert.equal(a(160, 75), 0, 'hook'); assert.equal(a(60, 80), 0, 'cloth beside it'); assert.equal(a(260, 66), 0, 'rail');
+  assert.equal(a(90, 200), 255); assert.equal(a(160, 340), 255);
+  const at = (152 * w + 160) * 4;
+  assert.ok(scene.data[at] < 90 && scene.data[at + 2] > 60, 'the bar in the neck takes the colour of the shirt');
+});
+
+test('straps, handles and buttons are kept', async () => {
+  const M = await maths, w = 320, h = 400, red = [190, 30, 40];
+  const strap = (x, y) => y >= 60 && y < 122 && ((x >= 115 && x < 122) || (x >= 198 && x < 205)), dress = (x, y) => x >= 80 && x < 240 && y >= 120 && y < 350, button = (x, y) => Math.hypot(x - 160, y - 200) < 4;
+  const scene = paint(w, h, (x, y) => strap(x, y) ? [240, 220, 150] : button(x, y) ? [250, 250, 250] : dress(x, y) ? red : [215, 205, 190]);
+  M.applyMask(scene, Float32Array.from({ length: w * h }, (_, i) => { const x = i % w, y = Math.floor(i / w); return button(x, y) ? .1 : strap(x, y) || dress(x, y) ? 1 : 0; }));
+  const a = (x, y) => scene.data[(y * w + x) * 4 + 3];
+  assert.equal(a(118, 80), 255); assert.equal(a(201, 80), 255);
+  assert.equal(a(160, 200), 255); assert.ok(scene.data[(200 * w + 160) * 4 + 1] > 200, 'the button keeps its colour');
+});

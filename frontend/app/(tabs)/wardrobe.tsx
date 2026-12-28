@@ -22,50 +22,52 @@ export default function Wardrobe() {
   const [problem, setProblem] = useState('');
   const [account, setAccount] = useState<'cloudflare' | 'huggingface' | null>('cloudflare');
 
-  const load = useCallback(async (c: string) => {
+  const load = useCallback(async () => {
     setLoading(true);
-    try { setItems(await api.listWardrobe(c)); } catch (e) { showToast(errorMessage(e)); }
+    try { setItems(await api.listWardrobe()); } catch (e) { showToast(errorMessage(e)); }
     setLoading(false);
   }, []);
   const makePhotos = useCallback(async (asked: boolean) => {
     setProblem('');
-    const refresh = async () => { setItems(await api.listWardrobe(cat)); setPlain((await api.plainPieces()).length); };
+    const refresh = async () => { setItems(await api.listWardrobe()); setPlain((await api.plainPieces()).length); };
     try {
       const why = await api.finishShopPhotos(asked, left => { setMaking(left); refresh().catch(() => {}); });
       setProblem(why);
     } catch (e) { setProblem(errorMessage(e)); }
-  }, [cat]);
+  }, []);
   useFocusEffect(useCallback(() => {
-    load(cat);
+    load();
     api.photoAccount().then(setAccount);
     api.plainPieces().then(list => setPlain(list.length)).then(() => makePhotos(false)).catch(() => {});
-  }, [cat, load, makePhotos]));
+  }, [load, makePhotos]));
 
-  const columns = Math.max(2, Math.floor(width / 220));
+  const counts: Record<string, number> = {};
+  for (const i of items) counts[i.category] = (counts[i.category] || 0) + 1;
+  const shown = items.filter(i => cat === 'all' || i.category === cat);
+  const columns = width < 340 ? 2 : Math.max(3, Math.floor(width / 190));
   const rows: WardrobeItem[][] = [];
-  for (let i = 0; i < items.length; i += columns) rows.push(items.slice(i, i + columns));
+  for (let i = 0; i < shown.length; i += columns) rows.push(shown.slice(i, i + columns));
   const add = () => router.push('/add-item');
 
   return (
     <SafeAreaView style={s.root} edges={['top']} testID="wardrobe-screen">
       <View style={s.header}>
         <Txt kind="title">Closet</Txt>
-        <Button label="Add clothes" icon="plus" kind="highlight" onPress={add} testID="wardrobe-add-fab" />
+        {items.length > 0 && <Button label="Add clothes" icon="plus" kind="highlight" onPress={add} testID="wardrobe-add-fab" />}
       </View>
-      <CategoryFilter categories={CATEGORIES} value={cat} onChange={setCat} prefix="wardrobe-chip" />
+      {items.length > 0 && <CategoryFilter categories={CATEGORIES.filter(c => c === 'all' || c === cat || counts[c])} counts={{ ...counts, all: items.length }} value={cat} onChange={setCat} prefix="wardrobe-chip" />}
       {(making > 0 || plain > 0) && <View style={s.notice} testID="shop-photo-notice">
-        {making > 0 ? <View style={s.noticeRow}><ActivityIndicator color={C.brand} /><Txt kind="small" style={{ flex: 1 }}>Making shop photos, {making} to go. Keep the app open.</Txt></View> : <>
-          <Txt kind="small">{problem || `${plain === 1 ? '1 piece is' : `${plain} pieces are`} still a plain cut-out.`}</Txt>
+        {making > 0 ? <View style={[s.noticeRow, { paddingBottom: SP.sm }]}><ActivityIndicator color={C.brand} /><Txt kind="small" style={{ flex: 1 }}>Making shop photos, {making} to go. Keep the app open.</Txt></View> : <>
+          <Txt kind="small">{problem || `${plain === 1 ? '1 piece has' : `${plain} pieces have`} no shop photo yet. Making them sends the photos to ${account === 'cloudflare' ? 'your own photo service' : 'a free public Hugging Face demo'}.`}</Txt>
           <View style={s.noticeRow}>
             <TextButton label={plain === 1 ? 'Make its shop photo' : 'Make shop photos'} onPress={() => makePhotos(true)} testID="shop-photo-make" />
             {serviceless && !account && <TextButton label="Get more a day" onPress={() => router.push('/ai-photos')} testID="shop-photo-connect" />}
           </View>
-          <Txt kind="small" color={C.muted}>Sends these photos to {account === 'cloudflare' ? 'your own Cloudflare photo service' : 'a free public Hugging Face demo'}.</Txt>
         </>}
       </View>}
       <View style={{ flex: 1 }} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
         {loading && !items.length ? <ActivityIndicator color={C.brand} style={{ marginTop: SP.xxxl }} />
-          : !items.length ? <Empty title={cat === 'all' ? 'Your closet is empty' : `No ${cat} yet`} body="Add photos of your clothes and they will hang here." action={cat === 'all' ? undefined : <Button label="Show everything" kind="secondary" onPress={() => setCat('all')} />} />
+          : !shown.length ? <Empty title={cat === 'all' ? 'Your closet is empty' : `No ${cat} yet`} body="Add photos of your clothes and they will hang here." action={cat === 'all' ? <Button label="Add clothes" icon="plus" onPress={add} /> : <Button label="Show everything" kind="secondary" onPress={() => setCat('all')} />} />
             : width > 0 && <FlatList
               data={rows}
               keyExtractor={row => row[0].id}
@@ -85,7 +87,7 @@ export default function Wardrobe() {
 }
 
 const s = StyleSheet.create({
-  notice: { marginHorizontal: SP.xl, marginBottom: SP.md, gap: SP.xs },
+  notice: { marginHorizontal: SP.xl, marginTop: SP.xs, marginBottom: SP.xl, paddingHorizontal: SP.lg, paddingTop: SP.md, paddingBottom: SP.xs, borderRadius: 12, backgroundColor: C.surfaceSecondary },
   noticeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SP.lg },
   root: { flex: 1, backgroundColor: C.surface },
   header: { paddingHorizontal: SP.xl, paddingTop: SP.xl, paddingBottom: SP.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

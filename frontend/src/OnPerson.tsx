@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { View, Image, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { api, PEOPLE, WardrobeItem } from './api';
@@ -10,7 +10,7 @@ import { Txt, Button, TextButton } from './ui';
 import { C, SP } from './theme';
 
 /** The outfit drawn by AI as really worn, on the body type the person picks. */
-export function OnPerson({ items, tucked, maxWidth, startNow }: { items: WardrobeItem[]; tucked: boolean; maxWidth: number; /** Dress the person at once unless a picture is kept. */ startNow: boolean }) {
+export function OnPerson({ items, tucked, maxWidth, startNow, aside }: { aside?: ReactNode; items: WardrobeItem[]; tucked: boolean; maxWidth: number; /** Dress the person at once unless a picture is kept. */ startNow: boolean }) {
   const router = useRouter();
   const [person, setPerson] = useState<string>();
   const [ready, setReady] = useState<boolean>();
@@ -55,11 +55,6 @@ export function OnPerson({ items, tucked, maxWidth, startNow }: { items: Wardrob
         accessibilityLabel={picture ? `${label} wearing ${items.map(itemName).join(', ')}` : `${label} in plain grey clothes`} />
       {making && <View style={s.wait}><ActivityIndicator color={C.brand} /><Txt kind="small">Putting the clothes on. About 20 seconds</Txt></View>}
     </View>
-    <View style={s.people}>{PEOPLE.map(p => <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ selected: p.id === person }} disabled={making}
-      onPress={() => choose(p.id)} testID={`person-${p.id}`} style={[s.person, p.id === person && { borderColor: C.brand }]}>
-      <Image source={{ uri: personPhoto(p.id) }} style={s.thumb} resizeMode="cover" />
-    </Pressable>)}</View>
-    <Txt kind="small" color={C.muted} style={s.centre}>{label}. Pick the body closest to yours.</Txt>
     {!ready ? <View style={s.actions}>
       <Txt style={s.centre}>Dressing a person needs your free photo service.</Txt>
       <Button label="Connect it" onPress={() => router.push('/ai-photos')} testID="person-connect" />
@@ -70,6 +65,12 @@ export function OnPerson({ items, tucked, maxWidth, startNow }: { items: Wardrob
         : 'Sends these clothes to your own photo service. Each new picture uses some of today\'s free limit.'}{lacksBottoms(items) ? ' The jeans are only an example.' : ''}</Txt>
     </View>}
     {!!error && <Txt accessibilityRole="alert" color={C.error} style={s.centre}>{error}</Txt>}
+    <View style={s.people}>{PEOPLE.map(p => <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ selected: p.id === person }} disabled={making}
+      onPress={() => choose(p.id)} testID={`person-${p.id}`} style={[s.person, p.id === person && { borderColor: C.brand }]}>
+      <Image source={{ uri: personPhoto(p.id) }} style={s.thumb} resizeMode="cover" />
+    </Pressable>)}</View>
+    <Txt kind="small" color={C.muted} style={s.centre}>{label}. Pick the build closest to yours.</Txt>
+    {aside}
   </View>;
 }
 

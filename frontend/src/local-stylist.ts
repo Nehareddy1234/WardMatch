@@ -1,6 +1,6 @@
 import type { WardrobeItem } from './utils/local-db';
 import { lookScore, explainLook, clashes, Mood } from './style-looks';
-import { asWorn, canBe, isButtonUp, lacksBottoms, wornAs } from './outfit-rules';
+import { asWorn, canBe, garmentName, isButtonUp, lacksBottoms, wornAs } from './outfit-rules';
 
 const PARTY = ['party', 'date', 'festive', 'festival', 'club', 'birthday', 'evening', 'night'];
 
@@ -14,7 +14,7 @@ const words = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter(Boolean);
 
 /** "Pink top, navy bottoms and brown shoes" */
 export function listPieces(items: (Pick<WardrobeItem, 'color' | 'category'> & { tags?: string[] })[]) {
-  const names = items.map(i => `${i.color} ${i.category === 'outerwear' && isButtonUp({ tags: [], ...i }) ? 'open shirt' : ({ tops: 'top', dresses: 'dress', accessories: 'accessory' } as Record<string, string>)[i.category] || i.category}`.trim());
+  const names = items.map(i => (i.category === 'outerwear' && isButtonUp({ tags: [], ...i }) ? `${i.color} open shirt`.trim() : garmentName({ tags: [], ...i })));
   const text = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || '';
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -146,7 +146,7 @@ export function improveOutfit(outfit: WardrobeItem[], closet: WardrobeItem[], oc
   const worn = asWorn(outfit);
   const has = (c: string) => worn.some(i => i.category === c);
   const owned = (c: string) => closet.filter(i => i.category === c && !outfit.some(o => o.id === i.id));
-  const label = (i: WardrobeItem) => `${i.color} ${i.category}`.trim();
+  const label = garmentName;
 
   if (lacksBottoms(outfit)) {
     const pick = owned('bottoms').sort((a, b) => lookScore([...outfit, b]) - lookScore([...outfit, a]))[0];
@@ -159,7 +159,7 @@ export function improveOutfit(outfit: WardrobeItem[], closet: WardrobeItem[], oc
     const alt = owned(piece.category).find(fits);
     tips.push(alt
       ? { kind: 'swap', itemId: alt.id, text: `Swap your ${label(piece)} for your ${label(alt)}, which is tagged for ${group}.` }
-      : { kind: 'occasion', text: `Your ${label(piece)} ${/s$/.test(piece.category) ? 'are' : 'is'} not tagged for ${group}. A ${group} option in ${piece.category} would sharpen this look.` });
+      : { kind: 'occasion', text: `Your ${label(piece)} ${/s$/.test(label(piece)) && !/dress$/.test(label(piece)) ? 'are' : 'is'} not tagged for ${group}. A ${group} option in ${piece.category} would sharpen this look.` });
   }
 
   // Colour: no neutral anchor and several distinct colours.

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { View, Image, ActivityIndicator, StyleSheet, useWindowDimensions } from 'react-native';
 import { api, WardrobeItem } from './api';
 import { errorMessage } from './toast';
 import { asWorn, isButtonUp, lacksBottoms } from './outfit-rules';
 import { BODY, Fit, placeGarment, visibleBox } from './mannequin-fit';
-import { Txt, Button, Chip, TextButton } from './ui';
+import { Txt, Button, Segmented, TextButton } from './ui';
 import { OnPerson } from './OnPerson';
 import { devicePhotos } from './device-photos';
 import { itemName } from './Rail';
@@ -26,17 +26,18 @@ type Cutout = { uri: string; fit: Fit };
 const pct = (n: number, of: number) => `${(n / of) * 100}%` as const;
 
 /** The user's own clothes, cut out of their photos and layered on a shop mannequin. */
-export function Mannequin({ items, tucked = false, onPhotos }: { items: WardrobeItem[]; tucked?: boolean; /** Pieces were saved with new pictures. */ onPhotos?: () => Promise<void> }) {
+export function Mannequin({ items, tucked = false, onPhotos, aside, more = [] }: { items: WardrobeItem[]; tucked?: boolean; /** Controls kept beside the figure. */ aside?: ReactNode; /** Further ways to look at the outfit. */ more?: { id: string; label: string; content: ReactNode; testID?: string }[]; /** Pieces were saved with new pictures. */ onPhotos?: () => Promise<void> }) {
   const [cutouts, setCutouts] = useState<Record<string, Cutout>>({});
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   // Keep the whole figure visible above the action bar, head to shoes.
   const maxWidth = Math.min(400, Math.max(230, (useWindowDimensions().height - 270) * BODY.width / BODY.height));
-  const [view, setView] = useState(lastView);
+  const [view, setView] = useState<string>(lastView);
   const [startNow, setStartNow] = useState(false);
-  const show = (next: typeof view, start = false) => {
+  const show = (next: string, start = false) => {
     setStartNow(start);
-    lastView = next; setView(next);
+    if (next === 'person' || next === 'mannequin') lastView = next;
+    setView(next);
   };
   const done = useRef(cutouts);
   done.current = cutouts;
@@ -93,15 +94,16 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
   const waiting = items.filter(i => !cutouts[i.id]);
   const worn = asWorn(items), sample = lacksBottoms(items);
   const accessories = items.filter(i => i.category === 'accessories');
-  const choice = !!devicePhotos && <View style={[s.row, { gap: SP.sm, marginBottom: SP.md }]}>
-    <Chip label="On a person" active={view === 'person'} onPress={() => show('person')} testID="view-person" />
-    <Chip label="On the mannequin" active={view === 'mannequin'} onPress={() => show('mannequin')} testID="view-mannequin" />
-  </View>;
-  if (devicePhotos && view === 'person') return <View>{choice}<OnPerson items={items} tucked={tucked} maxWidth={maxWidth} startNow={startNow} /></View>;
+  const views = [{ id: 'mannequin', label: 'Mannequin', testID: 'view-mannequin' }, ...(devicePhotos ? [{ id: 'person', label: 'On a person', testID: 'view-person' }] : []), ...more];
+  const choice = views.length > 1 && <View style={{ marginBottom: SP.md }}><Segmented options={views} value={view} onChange={id => show(id)} /></View>;
+  const extra = more.find(m => m.id === view);
+  if (extra) return <View>{choice}{extra.content}</View>;
+  if (devicePhotos && view === 'person') return <View>{choice}<OnPerson items={items} tucked={tucked} maxWidth={maxWidth} startNow={startNow} aside={aside} /></View>;
   return (
     <View>
       {choice}
-      <View style={[s.stage, { maxWidth }]} testID="mannequin" accessible accessibilityRole="image" accessibilityLabel={`Mannequin wearing ${items.map(itemName).join(', ') || 'nothing'}`}>
+      <View style={aside ? s.beside : undefined}>
+      <View style={[s.stage, { maxWidth }, !!aside && { flex: 1 }]} testID="mannequin" accessible accessibilityRole="image" accessibilityLabel={`Mannequin wearing ${items.map(itemName).join(', ') || 'nothing'}`}>
         <Image source={require('@/assets/images/mannequin.png')} style={s.body} resizeMode="stretch" />
         {sample && (p => <Image source={require('@/assets/images/sample-bottoms.png')} resizeMode="stretch" testID="sample-bottoms" style={{ position: 'absolute', zIndex: p.z,
           left: pct(p.left, BODY.width), top: pct(p.top, BODY.height), width: pct(p.width, BODY.width), height: pct(p.height, BODY.height) }} />)(placeGarment(SAMPLE, SAMPLE_FIT))}
@@ -128,7 +130,9 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
             <Image source={{ uri: cutout.uri }} resizeMode="stretch" style={{ position: 'absolute', top: 0, left: pct(p.left - box.left, box.width), width: pct(p.width, box.width), height: pct(p.height, box.height) }} />
           </View>;
         })}
-        {waiting.length > 0 && !error && <View style={s.wait}><ActivityIndicator color={C.brand} /><Txt kind="small">Dressing the mannequin</Txt></View>}
+        {waiting.length > 0 && !error && <View style={s.wait}><ActivityIndicator color={C.brand} /><Txt kind="small">{aside ? 'Dressing' : 'Dressing the mannequin'}</Txt></View>}
+      </View>
+      {aside}
       </View>
       {sample && <Txt kind="small" color={C.muted} style={{ textAlign: 'center', marginTop: SP.sm }}>The jeans are only an example. Add your own bottoms to replace them.</Txt>}
       <View style={s.look}>
@@ -138,8 +142,8 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
             <View style={s.row}><Button label="Send photos" onPress={iron} testID="iron-confirm" /><TextButton label="Cancel" onPress={() => setAsking(false)} /></View>
           </> : <>
             {!!devicePhotos && items.length > 0 && !waiting.length && <Button label="See it on a person" icon="user" kind="highlight" onPress={() => show('person', true)} testID="see-on-person" />}
-            {canIron && plain.length > 0 && !waiting.length && <Button label="Make them shop photos" icon="star" kind="secondary" testID="iron-btn" onPress={() => (paid || !agreed ? setAsking(true) : iron())} />}
-            {ironed.length > 0 && <><Txt kind="small" color={C.muted} style={{ textAlign: 'center' }}>AI made these pictures. Small details can differ from the real pieces.</Txt><TextButton label="Use my real photos" onPress={backToReal} testID="iron-undo" /></>}
+            {canIron && plain.length > 0 && !waiting.length && <View><TextButton label={plain.length === 1 ? 'Make 1 shop photo' : `Make ${plain.length} shop photos`} testID="iron-btn" onPress={() => (paid || !agreed ? setAsking(true) : iron())} /></View>}
+            {ironed.length > 0 && <><Txt kind="small" color={C.muted} style={{ textAlign: 'center' }}>AI made these pictures. Small details can differ from the real pieces.</Txt><View><TextButton label="Use my real photos" onPress={backToReal} testID="iron-undo" /></View></>}
           </>}
         {!!error && !waiting.length && <Txt accessibilityRole="alert" color={C.error}>{error}</Txt>}
       </View>
@@ -153,6 +157,7 @@ export function Mannequin({ items, tucked = false, onPhotos }: { items: Wardrobe
 
 const s = StyleSheet.create({
   stage: { width: '100%', alignSelf: 'center', aspectRatio: BODY.width / BODY.height, overflow: 'hidden' },
+  beside: { flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-start', gap: SP.md },
   body: { position: 'absolute', width: '100%', height: '100%', zIndex: 0 },
   wait: { position: 'absolute', bottom: SP.sm, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: SP.sm, backgroundColor: C.surface, paddingHorizontal: SP.md, paddingVertical: SP.sm, borderRadius: 20, zIndex: 9 },
   look: { alignItems: 'center', gap: SP.sm, marginTop: SP.md },

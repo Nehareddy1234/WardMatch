@@ -23,6 +23,16 @@ export function setButtonUp(tags: string[], on: boolean): string[] {
 export const canBe = (item: Labelled, slot: string) =>
   item.category === slot || ((slot === 'tops' || slot === 'outerwear') && isButtonUp(item));
 
+const GARMENT = /\b(t-?shirt|tee|shirt|blouse|polo|kurti|kurta|tunic|tank|camisole|cami|crop top|sweater|sweatshirt|hoodie|jumper|top|jeans|trousers|pants|chinos|leggings|joggers|shorts|skirt|palazzos?|cargos?|dress|gown|saree|sari|lehenga|jumpsuit|anarkali|jacket|coat|blazer|cardigan|shacket|shrug|sneakers|heels|boots|sandals|flats|loafers|mules|shoes|bag|handbag|tote|cap|hat|belt|scarf|dupatta|stole|watch|necklace|earrings|sunglasses)$/i;
+const PLAIN: Record<string, string> = { tops: 'top', dresses: 'dress', outerwear: 'layer', accessories: 'accessory' };
+
+/** What to call a piece: "yellow kurti" where the tags say so, otherwise "yellow top". */
+export function garmentName(item: Labelled & { color: string }): string {
+  const noun = item.tags.find(t => t !== TOP_ONLY && GARMENT.test(t.trim()) && t.length <= 24)?.toLowerCase() || PLAIN[item.category] || item.category;
+  const color = item.color.trim().toLowerCase();
+  return color && !noun.includes(color) ? `${color} ${noun}` : noun;
+}
+
 export const wornAs = <T extends Labelled>(item: T, slot: string): T => (item.category === slot ? item : { ...item, category: slot });
 
 /** The pieces with each button-up shirt marked as the top or as the layer, depending on what else is worn. Same order. */

@@ -67,6 +67,7 @@ export default function Item() {
     setBusy(false);
   };
 
+  const changed = !!it && (!!photo || category !== it.category || color !== it.color || tags !== (it.tags || []).join(', ') || needsBottom !== !!it.needs_bottom || amount !== (it.price || null));
   const tagList = tags.split(',').map(t => t.trim()).filter(Boolean);
   const canRead = useOwnService();
   const recognise = async () => {
@@ -117,10 +118,16 @@ export default function Item() {
         <TextButton label="Delete" color={C.error} disabled={locked} onPress={del} testID="item-delete-confirm" />
         <View style={{ width: SP.md }} />
       </> : <IconButton icon="trash-2" label="Delete this piece" color={C.error} disabled={locked} onPress={() => setConfirming(true)} testID="item-delete-btn" />}
-      footer={<Button label="Save changes" onPress={save} busy={busy} disabled={enhancing} testID="item-save-btn" />}>
+      footer={changed && <Button label="Save changes" onPress={save} busy={busy} disabled={enhancing} testID="item-save-btn" />}>
       <View style={wide && { flexDirection: 'row', gap: SP.xxxl, alignItems: 'flex-start' }}>
         <View style={wide && { flex: 1 }}>
           <Image source={{ uri: photo && !showBefore ? `data:image/${photo.startsWith('iVBOR') ? 'png' : 'jpeg'};base64,${photo}` : shownPhoto(it) }} style={s.photo} resizeMode="contain" />
+          <View style={{ gap: SP.sm, marginTop: SP.md, marginBottom: SP.lg }}>
+            <Txt kind="title">{itemName({ ...it, category, color })}</Txt>
+            <Txt testID="item-wears">{wears ? `Worn on ${wears} ${wears === 1 ? 'day' : 'days'}.` : 'Not worn yet.'}{perWear ? ` ${perWear.toLocaleString()} per wear.` : ''}</Txt>
+            <Button label="Try it on" icon="user" disabled={locked} testID="item-build" style={{ alignSelf: 'flex-start' }}
+              onPress={() => router.push({ pathname: '/studio', params: { keep: it.id } })} />
+          </View>
           {it.cutout_fit?.ironed && <View style={{ gap: SP.xs }} testID="item-shop-photo">
             <Txt kind="small" color={C.muted}>AI made this shop photo. Small details can differ from the real piece. To edit your real photo, switch back to it first.</Txt>
             <TextButton label="Use my real photo" disabled={locked} onPress={backToReal} testID="item-real-photo" />
@@ -132,20 +139,14 @@ export default function Item() {
           {!photo && !it.cutout_fit?.ironed && !!it.original_path && <TextButton label="Go back to the original photo" disabled={locked} onPress={restore} testID="item-restore-photo" />}
         </View>
         <View style={[s.form, wide && { flex: 1, marginTop: 0 }]}>
-          <View style={{ gap: SP.md }}>
-            <Txt kind="title">{itemName({ ...it, category, color })}</Txt>
-            <Txt testID="item-wears">{wears ? `Worn on ${wears} ${wears === 1 ? 'day' : 'days'}.` : 'Not worn yet.'}{perWear ? ` ${perWear.toLocaleString()} per wear.` : ''}</Txt>
-            <Button label="Build an outfit with this" icon="sliders" kind="secondary" disabled={locked} testID="item-build" style={{ alignSelf: 'flex-start' }}
-              onPress={() => router.push({ pathname: '/studio', params: { keep: it.id } })} />
-          </View>
           <View style={{ gap: SP.sm }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Txt kind="heading">Details</Txt>{canRead && <TextButton label="Fill in from the photo" onPress={recognise} disabled={busy} testID="item-recognise" />}</View>
             <Txt kind="strong">Type</Txt>
             <View style={s.chips}>{CATEGORIES.filter(c => c !== 'all').map(c => <Chip key={c} label={sentence(c)} active={category === c} onPress={() => setCategory(c)} />)}</View>
           </View>
           <Field label="Colour" value={color} onChangeText={setColor} />
           <Field label="Tags" value={tags} onChangeText={setTags} placeholder="casual, cotton" hint="Separate with commas. Occasions like office or party give better outfits." />
           <Field label="Price" value={price} onChangeText={setPrice} keyboardType="decimal-pad" testID="item-price" hint="Optional. Used to work out cost per wear." />
-          {canRead && <TextButton label="Recognise from the photo" onPress={recognise} disabled={busy} testID="item-recognise" />}
           {(category === 'tops' || isButtonUp({ category, tags: tagList })) && <View style={s.toggle}>
             <View style={{ flex: 1 }}>
               <Txt kind="strong">Can be worn open</Txt>

@@ -313,3 +313,13 @@ test('button-up shirts work as a top or as an open layer', () => {
   const alone = stepLook(look, [s, t, b], 'tops', -1);
   assert.ok(alone.tops.id === 's' && !alone.outerwear && alone.bottoms, 'without the tee the shirt is the top');
 });
+
+test('pieces are named by what they are, not just their category', () => {
+  const name = (category, color, ...tags) => rules.garmentName({ category, color, tags });
+  assert.equal(name('tops', 'Yellow', 'festive', 'kurti'), 'yellow kurti');
+  assert.equal(name('tops', 'blue', 'denim shirt', 'button-up'), 'blue denim shirt');
+  assert.equal(name('tops', 'red', 'top only', 'cap sleeves', 'casual'), 'red top');
+  assert.equal(name('bottoms', 'black', 'office'), 'black bottoms');
+  assert.equal(name('dresses', 'black', 'black dress'), 'black dress');
+  assert.equal(name('accessories', ''), 'accessory');
+});

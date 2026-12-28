@@ -18,6 +18,7 @@ export default function Outfits() {
   const [busy, setBusy] = useState(false);
   const [occasion, setOccasion] = useState('casual everyday');
   const [weather, setWeather] = useState<Weather | undefined>();
+  const [other, setOther] = useState(false);
   const [width, setWidth] = useState(0);
 
   const load = useCallback(async () => {
@@ -35,17 +36,19 @@ export default function Outfits() {
     setBusy(false);
   };
 
-  const columns = Math.max(1, Math.floor(width / 300));
-  const cardWidth = (width - SP.xl * (columns - 1)) / columns;
+  const columns = Math.max(2, Math.floor(width / 280));
+  const cardWidth = (width - SP.lg * (columns - 1)) / columns;
 
   return (
     <SafeAreaView style={s.root} edges={['top']} testID="outfits-screen">
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: SP.xl, paddingBottom: SP.xxxl }}>
         <Txt kind="title">Outfits</Txt>
         <View style={s.maker}>
-          <Field label="Where are you going?" value={occasion} onChangeText={setOccasion} placeholder="Office, wedding, gym" />
-          <View style={s.chips}>{OCCASIONS.map(o => <Chip key={o} label={o === 'casual everyday' ? 'Everyday' : sentence(o)} active={occasion === o} onPress={() => setOccasion(o)} />)}</View>
-          <Txt kind="strong">What is the weather like?</Txt>
+          <Txt kind="strong">Where are you going?</Txt>
+          <View style={s.chips}>{OCCASIONS.map(o => <Chip key={o} label={o === 'casual everyday' ? 'Everyday' : sentence(o)} active={!other && occasion === o} onPress={() => { setOther(false); setOccasion(o); }} />)}
+            <Chip label="Somewhere else" active={other} onPress={() => { setOther(true); setOccasion(''); }} testID="occasion-other" /></View>
+          {other && <Field label="The occasion" value={occasion} onChangeText={setOccasion} placeholder="Wedding, picnic, interview" autoFocus />}
+          <Txt kind="strong">What is the weather like? <Txt color={C.muted}>Optional</Txt></Txt>
           <View style={s.chips}>{WEATHERS.map(w => <Chip key={w} label={sentence(w)} active={weather === w} onPress={() => setWeather(weather === w ? undefined : w)} testID={`weather-${w}`} />)}</View>
           <View style={s.chips}>
             <Button label="Make an outfit" onPress={generate} busy={busy} testID="outfits-generate-fab" />
@@ -58,14 +61,15 @@ export default function Outfits() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: SP.md }} contentContainerStyle={{ gap: SP.md }}>
             {nextDays(7).map((d, i) => {
               const planned = outfits.find(o => o.dates?.includes(dayKey(d)));
-              return <Pressable key={i} accessibilityRole="button" disabled={!planned} onPress={() => planned && router.push(`/outfit/${planned.id}`)} style={{ width: 112 }} testID={`week-${i}`}>
-                <Txt kind="strong">{i === 0 ? 'Today' : d.toLocaleDateString('en', { weekday: 'short', day: 'numeric' })}</Txt>
+              return <Pressable key={i} accessibilityRole="button" disabled={!planned} onPress={() => planned && router.push(`/outfit/${planned.id}`)} style={{ width: 88 }} testID={`week-${i}`}>
+                <Txt kind="small">{i === 0 ? 'Today' : d.toLocaleDateString('en', { weekday: 'short', day: 'numeric' })}</Txt>
                 <View style={[s.photo, { marginTop: SP.sm }]}>{planned ? <OutfitCollage items={planned.items} /> : <View style={s.free}><Txt kind="small" color={C.muted}>No plan</Txt></View>}</View>
               </Pressable>;
             })}
           </ScrollView>
           <Txt kind="small" color={C.muted} style={{ marginTop: SP.sm }}>Open an outfit to choose the days you will wear it.</Txt>
         </>}
+        {outfits.length > 0 && <Txt kind="heading" style={{ marginTop: SP.xxl }}>Your outfits</Txt>}
         <View style={s.grid} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
           {!outfits.length ? <View style={{ flex: 1 }}><Empty title="No outfits yet" body="Choose where you are going, then make an outfit from your own clothes." /></View>
             : width > 0 && outfits.map(o => (
@@ -74,7 +78,7 @@ export default function Outfits() {
                   {o.flatlay_path ? <Image source={{ uri: o.flatlay_path }} style={{ width: '100%', height: '100%' }} resizeMode="contain" /> : <OutfitCollage items={o.items} />}
                 </View>
                 <View style={s.caption}>
-                  <Txt kind="heading" style={{ flex: 1 }} numberOfLines={1}>{sentence(o.occasion || 'Everyday')}</Txt>
+                  <Txt kind="strong" style={{ flex: 1 }} numberOfLines={1}>{sentence(o.occasion || 'Everyday')}</Txt>
                   {o.trend && <Txt kind="small" style={s.tag}>On trend</Txt>}
                 </View>
                 <Txt kind="small" color={C.muted} numberOfLines={2}>{o.rationale || 'Made from your closet.'}</Txt>
@@ -90,9 +94,9 @@ const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.surface },
   maker: { gap: SP.md, marginTop: SP.lg, maxWidth: 560 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: SP.sm },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: SP.xl, rowGap: SP.xxl, marginTop: SP.xxl },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: SP.lg, rowGap: SP.xl, marginTop: SP.md },
   photo: { aspectRatio: 1, borderWidth: 1, borderColor: C.divider, borderRadius: 4, overflow: 'hidden', padding: SP.sm },
   free: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  caption: { flexDirection: 'row', alignItems: 'center', gap: SP.sm, marginTop: SP.md },
+  caption: { flexDirection: 'row', alignItems: 'center', gap: SP.sm, marginTop: SP.sm },
   tag: { backgroundColor: C.highlight, paddingHorizontal: 10, paddingVertical: 2, borderRadius: 4, overflow: 'hidden' },
 });

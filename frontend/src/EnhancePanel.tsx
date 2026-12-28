@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { api } from '@/src/api';
 import { sendToGemini, GEMINI_LOOKS, GeminiLook } from '@/src/gemini-handoff';
 import { errorMessage } from '@/src/toast';
-import { Txt, Button, TextButton, IconButton, Chip, Field } from '@/src/ui';
+import { Txt, Button, TextButton, IconButton, Chip, Disclosure, Field } from '@/src/ui';
 import { C, SP } from '@/src/theme';
 
 type Props = {
@@ -26,15 +26,18 @@ type Props = {
   typeOptional?: boolean;
   /** How the current photo was made, when it was enhanced automatically. */
   autoMade?: 'enhanced' | 'redrawn';
+  /** More fixes, shown with the other tools. */
+  children?: ReactNode;
 };
 type Job = { kind: 'look' } | { kind: 'refine' };
 
 // Agreed once per app session for the free service; paid runs ask every time.
 let agreedToUpload = false;
 
-export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShowBefore, onBusy, disabled, category, tags, color, typeOptional, autoMade }: Props) {
+export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShowBefore, onBusy, disabled, category, tags, color, typeOptional, autoMade, children }: Props) {
   const [info, setInfo] = useState<{ configured: boolean; paid: boolean; provider?: string }>({ configured: false, paid: false });
   const [look, setLook] = useState<GeminiLook>('ghost');
+  const [open, setOpen] = useState(false);
   const [more, setMore] = useState(false);
   const [asking, setAsking] = useState<Job | null>(null);
   const [working, setWorking] = useState('');
@@ -52,7 +55,7 @@ export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShow
     try { await task(); } catch (e) {
       const message = errorMessage(e);
       setError(message);
-      if (/limit/i.test(message)) setMore(true); // Show the free Gemini route.
+      if (/limit/i.test(message)) { setOpen(true); setMore(true); } // Show the free Gemini route.
     }
     setWorking(''); onBusy?.(false);
   };
@@ -116,6 +119,8 @@ export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShow
         </View>
       </View>}
       {!!working && <View style={s.row}><ActivityIndicator color={C.brand} /><Txt kind="strong">{working}</Txt></View>}
+      <Disclosure title="Edit photo" summary="Lighting, straightening and redrawing" open={open} onToggle={() => setOpen(v => !v)} testID="enhance-open">
+      <View style={{ gap: SP.sm }}>
       {idle && <View style={s.row}>
         {!state && <Button label="Enhance photo" kind="highlight" disabled={off} onPress={enhance} testID="enhance-btn" />}
         <TextButton label="Fix lighting" disabled={off} onPress={lighting} testID="enhance-lighting" />
@@ -145,6 +150,9 @@ export function EnhancePanel({ getPhoto, before, onChange, showingBefore, onShow
           <TextButton label="2. Use its result" disabled={off} onPress={importResult} testID="enhance-gemini-import" />
         </View>
       </View>}
+      {idle && children}
+      </View>
+      </Disclosure>
       {!!note && <Txt kind="small" color={C.muted}>{note}</Txt>}
       {!!error && <Txt accessibilityRole="alert" color={C.error}>{error}</Txt>}
     </View>

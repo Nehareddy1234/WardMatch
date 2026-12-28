@@ -1,11 +1,12 @@
 import { View, Image, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { shownPhoto } from './mannequin-fit';
+import { garmentName } from './outfit-rules';
 import type { WardrobeItem } from './api';
 import { Txt, sentence } from './ui';
 import { C, SP } from './theme';
 
-export const itemName = (i: WardrobeItem) => sentence(`${i.color ? `${i.color} ` : ''}${({ tops: 'top', bottoms: 'bottoms', dresses: 'dress', accessories: 'accessory' } as Record<string, string>)[i.category] || i.category}`);
+export const itemName = (i: WardrobeItem) => sentence(garmentName(i));
 
 const DROP = 18;
 
@@ -17,15 +18,18 @@ export function HangingPiece({ item, width, onPress, onTryOn, label, testID }: {
       style={({ pressed }) => [{ width, transformOrigin: 'top' }, pressed && hangs && { transform: [{ rotate: '2.5deg' }] }]}>
       <Image source={{ uri: shownPhoto(item) }} resizeMode="contain" style={{ width: width - 12, height: width - 12, marginTop: DROP, marginHorizontal: 6 }} />
       {hangs && <><View style={s.ring} /><View style={[s.stem, { height: DROP + width * 0.05 }]} /></>}
-      {label && <Txt kind="small" numberOfLines={1} style={{ textAlign: 'center', paddingHorizontal: 6 }}>{itemName(item)}</Txt>}
+      {label && !onTryOn && <Txt kind="small" numberOfLines={2} style={{ textAlign: 'center', paddingHorizontal: 6, marginTop: 2, lineHeight: 18 }}>{itemName(item)}</Txt>}
     </Pressable>
   );
   if (!onTryOn) return piece;
   return <View style={{ width }}>
     {piece}
+    <View style={s.foot}>
+    {label && <Pressable accessible={false} tabIndex={-1} onPress={onPress} style={{ flex: 1 }}><Txt kind="small" numberOfLines={2} style={{ lineHeight: 18 }}>{itemName(item)}</Txt></Pressable>}
     <Pressable accessibilityRole="button" accessibilityLabel={`Try on ${itemName(item).toLowerCase()}`} onPress={onTryOn} hitSlop={6} testID={testID && `${testID}-try`} style={({ pressed }) => [s.tryOn, pressed && { opacity: 0.7 }]}>
-      <MaterialCommunityIcons name="human-handsdown" size={16} color={C.brand} /><Txt kind="small" color={C.brand}>Try on</Txt>
+      <MaterialCommunityIcons name="human-handsdown" size={20} color={C.brand} />
     </Pressable>
+    </View>
   </View>;
 }
 
@@ -46,7 +50,8 @@ export function Rail({ items, width, onPressItem }: { items: WardrobeItem[]; wid
 
 const s = StyleSheet.create({
   bar: { height: 6, backgroundColor: C.brand },
-  tryOn: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 4, marginTop: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: C.surfaceSecondary },
+  foot: { flexDirection: 'row', alignItems: 'center', gap: SP.xs, paddingLeft: SP.sm, paddingRight: 6, marginTop: SP.xs },
+  tryOn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: C.surfaceSecondary },
   ring: { position: 'absolute', top: -10, alignSelf: 'center', width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: C.onSurface },
   stem: { position: 'absolute', top: 3, alignSelf: 'center', width: 2, backgroundColor: C.onSurface },
 });

@@ -20,7 +20,6 @@ export default function OutfitDetail() {
   const leave = useLeave();
   const { hasKey } = useSettings();
   const [o, setO] = useState<Outfit | null>(null);
-  const [tab, setTab] = useState<'mannequin' | 'flatlay' | 'tryon'>('mannequin');
   const wide = useWide();
   const [busy, setBusy] = useState(false);
   const [tips, setTips] = useState<OutfitTip[]>([]);
@@ -45,7 +44,6 @@ export default function OutfitDetail() {
       }
       const updated = await api.tryOn(id, selfie);
       setO(updated);
-      setTab('tryon');
     } catch (e) { showToast(errorMessage(e)); }
     setBusy(false);
   };
@@ -79,30 +77,26 @@ export default function OutfitDetail() {
       right={o.saved ? <Txt kind="strong" color={C.brand} style={{ paddingHorizontal: SP.md }}>Saved</Txt> : <View style={{ paddingHorizontal: SP.md }}><TextButton label="Save outfit" onPress={saveLook} testID="outfit-save-btn" /></View>}>
       <View style={wide && { flexDirection: 'row', gap: SP.xxxl, alignItems: 'flex-start' }}>
         <View style={wide && { flex: 1 }}>
-          <View style={s.chips}>
-            <Chip label="Worn" active={tab === 'mannequin'} onPress={() => setTab('mannequin')} testID="outfit-tab-mannequin" />
-            <Chip label="Flat lay" active={tab === 'flatlay'} onPress={() => setTab('flatlay')} testID="outfit-tab-flatlay" />
-            {(hasKey || !!o.tryon_path) && <Chip label="Try it on" active={tab === 'tryon'} onPress={() => setTab('tryon')} testID="outfit-tab-tryon" />}
-          </View>
-          {tab === 'mannequin' ? <View style={{ gap: SP.md }}>
-            <Mannequin items={o.items || []} tucked={o.tucked} onPhotos={async () => { const fresh = await api.getOutfit(o.id); if (fresh) setO(fresh); }} />
-            <Button label="Change pieces" icon="sliders" kind="secondary" onPress={() => router.push({ pathname: '/studio', params: { outfit: o.id, occasion: o.occasion } })} testID="outfit-mix" style={{ alignSelf: 'center' }} />
-          </View> : tab === 'flatlay' ? <View style={s.photo}>
-            {o.flatlay_path ? <Image source={{ uri: o.flatlay_path }} style={{ width: '100%', height: '100%' }} resizeMode="contain" /> : <OutfitCollage items={o.items} />}
-          </View> : <View style={s.tryon}>
-            {!!o.tryon_path && <Image source={{ uri: o.tryon_path }} style={s.photo} resizeMode="contain" />}
-            <Txt kind="heading">{o.tryon_path ? 'Make another picture' : 'See this outfit on a person'}</Txt>
-            <Txt color={C.muted}>This sends the clothes, and your selfie if you add one, to an online AI service.{hasKey ? '' : ' It needs an AI key.'}</Txt>
-            <View style={[s.chips, { marginBottom: 0 }]}>
-              <Button label="Show on a model" onPress={() => generateTryOn(false)} busy={busy} testID="tryon-generic-btn" />
-              <Button label="Use my selfie" kind="secondary" onPress={() => generateTryOn(true)} disabled={busy} testID="tryon-selfie-btn" />
-            </View>
-          </View>}
+          <Mannequin items={o.items || []} tucked={o.tucked} onPhotos={async () => { const fresh = await api.getOutfit(o.id); if (fresh) setO(fresh); }} more={[
+            { id: 'flatlay', label: 'Flat lay', testID: 'outfit-tab-flatlay', content: <View style={s.photo}>
+              {o.flatlay_path ? <Image source={{ uri: o.flatlay_path }} style={{ width: '100%', height: '100%' }} resizeMode="contain" /> : <OutfitCollage items={o.items} />}
+            </View> },
+            ...(hasKey || o.tryon_path ? [{ id: 'tryon', label: 'Online AI', testID: 'outfit-tab-tryon', content: <View style={s.tryon}>
+              {!!o.tryon_path && <Image source={{ uri: o.tryon_path }} style={s.photo} resizeMode="contain" />}
+              <Txt kind="heading">{o.tryon_path ? 'Make another picture' : 'See this outfit on a person'}</Txt>
+              <Txt color={C.muted}>This sends the clothes, and your selfie if you add one, to an online AI service.{hasKey ? '' : ' It needs an AI key.'}</Txt>
+              <View style={[s.chips, { marginBottom: 0 }]}>
+                <Button label="Show on a model" onPress={() => generateTryOn(false)} busy={busy} testID="tryon-generic-btn" />
+                <Button label="Use my selfie" kind="secondary" onPress={() => generateTryOn(true)} disabled={busy} testID="tryon-selfie-btn" />
+              </View>
+            </View> }] : []),
+          ]} />
         </View>
 
         <View style={[{ marginTop: SP.xl }, wide && { flex: 1, marginTop: 0 }]}>
           <Txt kind="title">{sentence(o.occasion || 'Your outfit')}</Txt>
           <Txt style={{ marginTop: SP.md }}>{o.rationale}</Txt>
+          <Button label="Change pieces" icon="sliders" kind="secondary" onPress={() => router.push({ pathname: '/studio', params: { outfit: o.id, occasion: o.occasion } })} testID="outfit-mix" style={{ alignSelf: 'flex-start', marginTop: SP.lg }} />
           {o.trend && <Txt kind="small" color={C.brand} style={{ marginTop: SP.sm }}>Uses current trends</Txt>}
 
           <Txt kind="heading" style={s.heading}>When will you wear it?</Txt>
@@ -124,8 +118,8 @@ export default function OutfitDetail() {
 
           <Txt kind="heading" style={s.heading}>Pieces</Txt>
           <View style={s.pieces}>{(o.items || []).map(i => (
-            <Pressable key={i.id} accessibilityRole="button" style={{ width: 112 }} onPress={() => router.push(`/item/${i.id}`)}>
-              <Image source={{ uri: shownPhoto(i) }} style={{ width: 112, height: 112 }} resizeMode="contain" />
+            <Pressable key={i.id} accessibilityRole="button" style={{ width: 100 }} onPress={() => router.push(`/item/${i.id}`)}>
+              <Image source={{ uri: shownPhoto(i) }} style={{ width: 100, height: 100 }} resizeMode="contain" />
               <Txt kind="small" style={{ textAlign: 'center' }} numberOfLines={2}>{itemName(i)}</Txt>
             </Pressable>
           ))}</View>

@@ -152,7 +152,10 @@ test('a person is dressed in every piece with at most three pictures of clothes'
   const dress = dressPlan([p('dresses')]);
   assert.match(dress.prompt, /no trousers under the dress/);
   assert.doesNotMatch(dress.prompt, /blue jeans/);
-  assert.match(dressPlan([p('tops'), p('bottoms')], true).prompt, /tucked in at the waist/);
+  assert.match(dressPlan([p('tops'), p('bottoms')], true).prompt, /ends at the waistband.*nothing of the top below/);
+  const figure = dressPlan([p('tops'), p('bottoms')], false, 'mannequin').prompt;
+  assert.match(figure, /shop mannequin in image 1.*blank head/);
+  assert.doesNotMatch(figure, /face, hair/);
   assert.ok(full.prompt.length < 2000, 'the service cuts longer prompts');
 });
 

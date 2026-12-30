@@ -173,8 +173,9 @@ let finishing = false;
 /** Pictures being made now, so another screen can wait for the same one. */
 const dressing = new Map<string, Promise<string>>();
 
-/** The made-up people in public/people/. */
+/** The made-up people, and the mannequin, in public/people/. */
 export const PEOPLE = [
+  { id: 'mannequin', label: 'Mannequin' },
   { id: 'slim', label: 'Slim woman' }, { id: 'woman', label: 'Average woman' }, { id: 'curvy', label: 'Fuller woman' },
   { id: 'man', label: 'Average man' }, { id: 'broad', label: 'Larger man' },
 ];
@@ -182,14 +183,14 @@ export const PEOPLE = [
 async function drawOnPerson(items: WardrobeItem[], tucked: boolean, person: string, key: string): Promise<string> {
   const service = await ownService();
   if (!devicePhotos || !service) throw new Error('Connect your photo service first, under You, Shop photos.');
-  const worn = asWorn(items), { groups, prompt } = dressPlan(worn.map(i => ({ ...i, open: i.category === 'outerwear' && isButtonUp(i) })), tucked);
+  const worn = asWorn(items), { groups, prompt } = dressPlan(worn.map(i => ({ ...i, open: i.category === 'outerwear' && isButtonUp(i) })), tucked, person === 'mannequin' ? 'mannequin' : 'person');
   const pictures: string[][] = [];
   for (const group of groups) {
     const sheet: string[] = [];
     for (const n of group) sheet.push((await itemToPayload({ ...items[n], image_path: (await api.cutout(items[n])).uri })).image_b64);
     pictures.push(sheet);
   }
-  const { image_b64 } = await devicePhotos('dress', { person, pictures, prompt, service });
+  const { image_b64 } = await devicePhotos('dress', { person, pictures, prompt, tucked: tucked && ['tops', 'bottoms'].every(c => worn.some(i => i.category === c)), service });
   await keepLook(key, image_b64);
   return `data:image/jpeg;base64,${image_b64}`;
 }

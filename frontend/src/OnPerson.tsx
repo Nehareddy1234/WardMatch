@@ -61,7 +61,7 @@ export function OnPerson({ items, tucked, maxWidth, startNow, aside }: { aside?:
     </View> : <View style={s.actions}>
       {picture ? <View><TextButton label="Make it again" onPress={make} disabled={making} testID="person-again" /></View>
         : <Button label="Put this outfit on" icon="user" kind="highlight" onPress={make} busy={making} disabled={!items.length} testID="person-make" />}
-      <Txt kind="small" color={C.muted} style={s.centre}>{picture ? 'AI drew this on a made-up person. It shows how the outfit looks, not whether your size fits.'
+      <Txt kind="small" color={C.muted} style={s.centre}>{picture ? 'AI drew this from your clothes. It shows how the outfit looks, not whether your size fits.'
         : 'Sends these clothes to your own photo service. Each new picture uses some of today\'s free limit.'}{lacksBottoms(items) ? ' The jeans are only an example.' : ''}</Txt>
     </View>}
     {!!error && <Txt accessibilityRole="alert" color={C.error} style={s.centre}>{error}</Txt>}
@@ -69,7 +69,7 @@ export function OnPerson({ items, tucked, maxWidth, startNow, aside }: { aside?:
       onPress={() => choose(p.id)} testID={`person-${p.id}`} style={[s.person, p.id === person && { borderColor: C.brand }]}>
       <Image source={{ uri: personPhoto(p.id) }} style={s.thumb} resizeMode="cover" />
     </Pressable>)}</View>
-    <Txt kind="small" color={C.muted} style={s.centre}>{label}. Pick the build closest to yours.</Txt>
+    <Txt kind="small" color={C.muted} style={s.centre}>{person === 'mannequin' ? 'Mannequin. Or pick the build closest to yours.' : `${label}. Pick the build closest to yours.`}</Txt>
     {aside}
   </View>;
 }

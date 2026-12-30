@@ -15,7 +15,7 @@ import { itemName } from '@/src/Rail';
 import { C, SP } from '@/src/theme';
 
 export default function OutfitDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, worn } = useLocalSearchParams<{ id: string; /** Set by "See it worn": put the clothes on straight away. */ worn?: string }>();
   const router = useRouter();
   const leave = useLeave();
   const { hasKey } = useSettings();
@@ -77,7 +77,7 @@ export default function OutfitDetail() {
       right={o.saved ? <Txt kind="strong" color={C.brand} style={{ paddingHorizontal: SP.md }}>Saved</Txt> : <View style={{ paddingHorizontal: SP.md }}><TextButton label="Save outfit" onPress={saveLook} testID="outfit-save-btn" /></View>}>
       <View style={wide && { flexDirection: 'row', gap: SP.xxxl, alignItems: 'flex-start' }}>
         <View style={wide && { flex: 1 }}>
-          <Mannequin items={o.items || []} tucked={o.tucked} onPhotos={async () => { const fresh = await api.getOutfit(o.id); if (fresh) setO(fresh); }} more={[
+          <Mannequin startWorn={worn ? 'now' : 'kept'} items={o.items || []} tucked={o.tucked} onPhotos={async () => { const fresh = await api.getOutfit(o.id); if (fresh) setO(fresh); }} more={[
             { id: 'flatlay', label: 'Flat lay', testID: 'outfit-tab-flatlay', content: <View style={s.photo}>
               {o.flatlay_path ? <Image source={{ uri: o.flatlay_path }} style={{ width: '100%', height: '100%' }} resizeMode="contain" /> : <OutfitCollage items={o.items} />}
             </View> },

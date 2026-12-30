@@ -13,7 +13,7 @@ export type PhotoJobs = {
   rotate: [{ image: string; degrees: number }, { image_b64: string }];
   redraw: [{ image: string; prompt: string; category?: string; refining: boolean; /** The person's own Hugging Face key, for a higher daily limit. */ token?: string; /** The person's own photo service, used instead of the public demo. */ service?: PhotoService }, { image_b64: string; different_garment: boolean }];
   /** Dresses one of public/people/ in up to three pictures of clothes, each showing one or more pieces. */
-  dress: [{ person: string; pictures: string[][]; prompt: string; service: PhotoService }, { image_b64: string }];
+  dress: [{ person: string; pictures: string[][]; prompt: string; /** The first picture is a top whose hem goes inside the waistband. */ tucked: boolean; service: PhotoService }, { image_b64: string }];
 };
 export type DevicePhotos = <J extends keyof PhotoJobs>(job: J, input: PhotoJobs[J][0]) => Promise<PhotoJobs[J][1]>;
 
@@ -82,7 +82,7 @@ const SMALL = ['shoes', 'accessories'];
  * How to dress a person in these pieces. `groups` says which pieces share a picture: the model takes three
  * besides the person, so shoes and accessories go together, next to the last garment when needed.
  */
-export function dressPlan(worn: Worn[], tucked = false): { groups: number[][]; prompt: string } {
+export function dressPlan(worn: Worn[], tucked = false, figure: 'person' | 'mannequin' = 'person'): { groups: number[][]; prompt: string } {
   const order = ['tops', 'dresses', 'bottoms', 'outerwear'];
   const main = worn.map((_, n) => n).filter(n => !SMALL.includes(worn[n].category)).sort((a, b) => order.indexOf(worn[a].category) - order.indexOf(worn[b].category)).slice(0, 3);
   const small = worn.map((_, n) => n).filter(n => SMALL.includes(worn[n].category)).slice(0, 3);
@@ -93,13 +93,15 @@ export function dressPlan(worn: Worn[], tucked = false): { groups: number[][]; p
   const pieces = groups.flatMap((group, at) => group.map(n => {
     const { category, open } = worn[n];
     const how = category === 'outerwear' ? (open ? ', open and unbuttoned over the other clothes like a light jacket' : ', worn open over the other clothes')
-      : category === 'tops' ? (tucked ? ', neatly tucked in at the waist' : ', worn loose over the waistband') : '';
+      : category === 'tops' ? (tucked ? ', tucked in so it ends at the waistband' : ', worn loose over the waistband') : '';
     return `the ${name(n)} from image ${at + 2}${how}`;
   }));
   if (has('tops') && !has('bottoms')) pieces.push('plain blue jeans');
+  if (tucked && has('tops') && has('bottoms')) pieces[1] += ' with its waistband fully visible at the waist and nothing of the top below it';
   const legs = has('dresses') && !has('bottoms') ? ' There are no trousers under the dress; any leg below its hem is bare.' : '';
-  return { groups, prompt: `The person in image 1 is now wearing ${pieces.join('; ')}.${legs} Remove all of the grey clothes they were wearing.${has('shoes') ? '' : ' Keep the white sneakers.'} `
-    + 'Keep the same person, face, hair, body shape, pose, camera distance and background. Copy every garment exactly: same colour, fabric, pattern, embroidery, neckline, sleeve length and full length. '
+  return { groups, prompt: `The ${figure === 'person' ? 'person' : 'shop mannequin'} in image 1 is now wearing ${pieces.join('; ')}.${legs} Remove all of the grey clothes from image 1.${has('shoes') ? '' : ' Keep the white sneakers.'} `
+    + (figure === 'person' ? 'Keep the same person, face, hair, body shape' : 'It stays the same smooth grey mannequin with a blank head and no hair or skin. Keep the same body shape') + ', pose, camera distance and background. '
+    + 'Copy every garment exactly: same colour, fabric, pattern, embroidery, neckline, sleeve length' + (tucked ? '. ' : ' and hem length. ')
     + 'The clothes really are worn: they follow the body, with natural drape, folds and soft shadows. Full length realistic photograph from head to shoes.' };
 }
 

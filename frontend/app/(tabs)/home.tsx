@@ -58,7 +58,7 @@ export default function Home() {
             <Txt kind="heading">{outfit?.occasion ? `${sentence(outfit.occasion)} look` : 'Your latest look'}</Txt>
             {!!outfit?.rationale && <Txt style={s.measure} numberOfLines={3}>{outfit.rationale}</Txt>}
             <View style={s.actions}>
-              <Button label="See it worn" onPress={() => router.push(`/outfit/${outfit!.id}`)} testID="home-daily-outfit" />
+              <Button label="See it worn" onPress={() => router.push(`/outfit/${outfit!.id}?worn=1`)} testID="home-daily-outfit" />
             </View>
             <Txt kind="heading" style={{ marginTop: SP.xl }}>Going somewhere else?</Txt>
             {chips}

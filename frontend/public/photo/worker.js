@@ -187,20 +187,20 @@ async function patiently(ask) {
 }
 
 /** Pieces side by side on white, small enough to count as one tile of the free allowance. */
-async function sheet(images) {
+async function sheet(images, shown = 1) {
   const s = surface(512, 512, true), cols = Math.ceil(Math.sqrt(images.length)), rows = Math.ceil(images.length / cols), w = 512 / cols, h = 512 / rows;
   for (const [n, image] of images.entries()) {
-    const pic = await open(image), k = Math.min((w - 16) / pic.width, (h - 16) / pic.height);
-    s.ctx.drawImage(pic, (n % cols) * w + (w - pic.width * k) / 2, Math.floor(n / cols) * h + (h - pic.height * k) / 2, pic.width * k, pic.height * k);
+    const pic = await open(image), tall = pic.height * shown, k = Math.min((w - 16) / pic.width, (h - 16) / tall);
+    s.ctx.drawImage(pic, 0, 0, pic.width, tall, (n % cols) * w + (w - pic.width * k) / 2, Math.floor(n / cols) * h + (h - tall * k) / 2, pic.width * k, tall * k);
   }
   return s.canvas.convertToBlob({ type: 'image/jpeg', quality: .93 });
 }
 
 const jobs = {
-  async dress({ person, pictures, prompt, service }) {
+  async dress({ person, pictures, prompt, tucked, service }) {
     const model = await fetch(new URL(`../people/${person}.jpg`, import.meta.url));
     if (!model.ok) throw new Error('Could not load the model. Check your internet and try again.');
-    const body = await model.blob(), more = await Promise.all(pictures.map(sheet));
+    const body = await model.blob(), more = await Promise.all(pictures.map((images, n) => sheet(images, tucked && !n ? .78 : 1))); // a visible hem gets drawn over the waistband
     return patiently(() => callService(service, body, { prompt, shape: 'tall', more }));
   },
   async clean({ image }) {
